@@ -2,8 +2,8 @@
 
 **AI-Powered Business Lead Management & Automated Follow-up System**
 
-> **Current Project Stage:** Phase 6 — React + Vite Frontend, Lead Management Dashboard, Follow-Up Reminders & Human Email Approval Workflow.
-> Implemented: Full-stack LeadFlow AI (FastAPI + SQLite + Gemini + Python SMTP/Draft + Bounded Retries + Structured Logging + React/Vite CRM UI).
+> **Current Project Stage:** Phase 6B — Separated Public Customer Website & Protected Admin Workspace.
+> Implemented: Public NovaTech Services site (`/`, `/services`, `/contact` -> `POST /api/leads` returning minimal ack only) and token-protected Admin Workspace (`/admin/login`, `/admin`, `/admin/leads`, `/admin/emails`, `/admin/follow-ups`, `/admin/system` -> `/api/admin/*` protected by `ADMIN_TOKEN`).
 > Remaining: Phase 7–8 final testing, security audit, screenshots, and 3–5 minute demo video.
 
 ---

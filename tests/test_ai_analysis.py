@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.api.leads import get_app_settings
+from backend.app.core.auth import get_app_settings
 from backend.app.core.config import Settings
 from backend.app.core.constants import (
     EmailStatus,
@@ -68,8 +68,14 @@ def _make_client(test_session_factory, analyzer_fn) -> TestClient:
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: analyzer_fn
-    app.dependency_overrides[get_app_settings] = lambda: Settings(email_mode="draft")
+    app.dependency_overrides[get_app_settings] = lambda: Settings(
+        email_mode="draft",
+        admin_token="test-admin-token",
+    )
     return TestClient(app)
+
+
+ADMIN_HEADERS = {"X-Admin-Token": "test-admin-token"}
 
 
 def _sample_payload(**overrides) -> dict:
@@ -112,7 +118,12 @@ def test_successful_ai_analysis_persisted_and_retrievable(test_session_factory) 
     with _make_client(test_session_factory, stub_analyzer) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        lead_id = resp.json()["id"]
+
+        # Verify retrieval via GET /api/admin/leads/{id}
+        fetched = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS)
+        assert fetched.status_code == 200
+        body = fetched.json()
         assert body["processing_status"] == ProcessingStatus.ANALYZED.value
         assert body["email_status"] == EmailStatus.DRAFT.value
         assert body["requested_service"] == "Data and AI Solutions"
@@ -120,11 +131,7 @@ def test_successful_ai_analysis_persisted_and_retrievable(test_session_factory) 
         assert body["priority"] == "High"
         assert len(body["primary_requirements"]) == 3
         assert body["processing_error"] is None
-
-        # Verify retrieval via GET /api/leads/{id}
-        fetched = client.get(f"/api/leads/{body['id']}")
-        assert fetched.status_code == 200
-        assert fetched.json()["summary"] == body["summary"]
+        assert body["summary"] is not None
     app.dependency_overrides.clear()
 
 
@@ -137,7 +144,8 @@ def test_all_supported_priority_values_accepted(test_session_factory, priority: 
     with _make_client(test_session_factory, stub_analyzer) as client:
         resp = client.post("/api/leads", json=_sample_payload(enquiry_description=f"Enquiry {priority.value}"))
         assert resp.status_code == 201
-        assert resp.json()["priority"] == priority.value
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
+        assert body["priority"] == priority.value
     app.dependency_overrides.clear()
 
 
@@ -150,7 +158,8 @@ def test_all_supported_service_categories_accepted(test_session_factory, service
     with _make_client(test_session_factory, stub_analyzer) as client:
         resp = client.post("/api/leads", json=_sample_payload(enquiry_description=f"Service {service.value}"))
         assert resp.status_code == 201
-        assert resp.json()["requested_service"] == service.value
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
+        assert body["requested_service"] == service.value
     app.dependency_overrides.clear()
 
 
@@ -181,7 +190,7 @@ def test_short_vague_and_spam_enquiries_handled(
     with _make_client(test_session_factory, stub_analyzer) as client:
         resp = client.post("/api/leads", json=_sample_payload(enquiry_description=enquiry))
         assert resp.status_code == 201
-        data = resp.json()
+        data = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert data["lead_category"] == category.value
         assert data["priority"] == priority.value
         assert data["primary_requirements"] == reqs
@@ -307,7 +316,7 @@ def test_ai_failure_preserves_original_lead_and_sets_manual_review(test_session_
     with _make_client(test_session_factory, failing_analyzer) as client:
         resp = client.post("/api/leads", json=_sample_payload(enquiry_description=exact_text))
         assert resp.status_code == 201
-        body = resp.json()
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert body["enquiry_description"] == exact_text
         assert body["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
         assert body["email_status"] == EmailStatus.DRAFT.value

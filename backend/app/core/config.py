@@ -80,7 +80,13 @@ class Settings:
         default=4.0,
     )
 
-    # Email / SMTP Configuration
+    # Duplicate Detection, Follow-up & Admin Security
+    follow_up_after_hours: int = _parse_positive_int(
+        os.getenv("FOLLOW_UP_AFTER_HOURS", "24"),
+        default=24,
+    )
+    admin_token: str = os.getenv("ADMIN_TOKEN", "")
+
     email_mode: str = os.getenv("EMAIL_MODE", "draft")
     smtp_host: str = os.getenv("SMTP_HOST", "")
     smtp_port: int = _parse_positive_int(os.getenv("SMTP_PORT", "587"), default=587)

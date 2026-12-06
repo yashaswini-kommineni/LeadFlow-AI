@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from backend.app.api.admin import router as admin_router
 from backend.app.api.leads import router as leads_router
 from backend.app.core.config import settings
 from backend.app.core.database import init_db
@@ -73,6 +74,7 @@ async def validation_exception_handler(
 
 
 app.include_router(leads_router)
+app.include_router(admin_router)
 
 
 @app.get("/", tags=["Health"])

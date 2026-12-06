@@ -60,8 +60,16 @@ class LeadCreate(BaseModel):
         return value
 
 
+class PublicLeadAckResponse(BaseModel):
+    """Minimal public acknowledgement returned to customers (hides internal AI/drafts)."""
+
+    id: int
+    message: str
+    submitted_at: datetime
+
+
 class LeadResponse(BaseModel):
-    """Safe API response schema for a single lead (excludes internal fingerprint)."""
+    """Full administrative API response schema for a single lead."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -81,7 +89,11 @@ class LeadResponse(BaseModel):
     email_status: str
     email_subject: str | None = None
     email_body: str | None = None
+    email_approved: bool = False
+    email_approved_at: datetime | None = None
     follow_up_needed: bool = False
+    follow_up_due_at: datetime | None = None
+    follow_up_resolved_at: datetime | None = None
     processing_error: str | None = None
     email_error: str | None = None
     retry_count: int
@@ -90,13 +102,17 @@ class LeadResponse(BaseModel):
 
 
 class EmailApprovalRequest(BaseModel):
-    """Payload for human review, editing, and approval of a generated email."""
+    """Payload for human review, editing, and explicit approval of a generated email."""
 
     subject: str | None = Field(default=None, min_length=1, max_length=255)
     body: str | None = Field(default=None, min_length=1, max_length=10000)
+    approve: bool = Field(
+        default=True,
+        description="Explicitly approve draft. Setting false saves edits and invalidates prior approval.",
+    )
     send_immediately: bool = Field(
         default=False,
-        description="If true, attempt SMTP delivery after saving approved edits.",
+        description="If true, attempt SMTP delivery (requires approved email).",
     )
 
 
@@ -104,6 +120,20 @@ class FollowUpUpdateRequest(BaseModel):
     """Payload for toggling or resolving a lead's follow-up reminder flag."""
 
     follow_up_needed: bool
+
+
+class AdminStatsResponse(BaseModel):
+    """Aggregate database statistics for the administrative overview dashboard."""
+
+    total_leads: int
+    priority_counts: dict[str, int]
+    email_status_counts: dict[str, int]
+    processing_status_counts: dict[str, int]
+    service_counts: dict[str, int]
+    follow_ups_due: int
+    smtp_configured: bool
+    email_mode: str
+    recent_leads: list[LeadResponse]
 
 
 class EmailAttemptResponse(BaseModel):

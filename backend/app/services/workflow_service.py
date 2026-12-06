@@ -99,7 +99,12 @@ def process_lead_submission(
             if is_spam and mode == "smtp"
             else None
         )
-        lead = mark_email_draft(db, lead, note=note)
+        lead = mark_email_draft(
+            db,
+            lead,
+            note=note,
+            follow_up_after_hours=app_settings.follow_up_after_hours,
+        )
         logger.info(
             "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s",
             lead.id,
@@ -122,7 +127,12 @@ def process_lead_submission(
             )
             return lead
         except EmailDeliveryError as exc:
-            lead = mark_email_failed(db, lead, exc.user_message)
+            lead = mark_email_failed(
+                db,
+                lead,
+                exc.user_message,
+                follow_up_after_hours=app_settings.follow_up_after_hours,
+            )
             if not exc.retryable or attempt >= EMAIL_PRE_SUBMIT_MAX_ATTEMPTS:
                 logger.info(
                     "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s",
@@ -145,8 +155,9 @@ def approve_lead_email(
     lead: Lead,
     approval: EmailApprovalRequest,
     email_sender: EmailSenderFn,
+    app_settings: Settings = default_settings,
 ) -> Lead:
-    """Apply human-reviewed email edits and optionally send via SMTP."""
+    """Apply human-reviewed email edits, manage approval state, and optionally send via SMTP."""
     if lead.email_status == EmailStatus.SENDING.value:
         raise EmailDeliveryError(
             "Cannot approve or send while email delivery is in uncertain SENDING state."
@@ -161,16 +172,45 @@ def approve_lead_email(
     if not raw_body.strip():
         raise EmailDeliveryError("Email failed: body cannot be empty.")
 
-    lead = record_human_approval_draft(db, lead, clean_subject, raw_body)
+    content_changed = (
+        clean_subject != (lead.email_subject or "")
+        or raw_body != (lead.email_body or "")
+    )
+
+    if approval.send_immediately:
+        # Sending requires either explicit approval in this request OR prior unedited approval
+        if not approval.approve or (content_changed and not approval.approve):
+            raise EmailDeliveryError(
+                "Email must be explicitly approved before sending."
+            )
+        if not lead.email_approved and not approval.approve:
+            raise EmailDeliveryError("Email must be explicitly approved before sending.")
+
+    if content_changed or approval.approve:
+        lead = record_human_approval_draft(
+            db,
+            lead,
+            clean_subject,
+            raw_body,
+            approve=approval.approve,
+        )
 
     if not approval.send_immediately:
         return lead
+
+    if not lead.email_approved:
+        raise EmailDeliveryError("Email must be explicitly approved before sending.")
 
     lead = mark_email_sending(db, lead)
     try:
         email_sender(lead.email, clean_subject, raw_body)
     except EmailDeliveryError as exc:
-        return mark_email_failed(db, lead, exc.user_message)
+        return mark_email_failed(
+            db,
+            lead,
+            exc.user_message,
+            follow_up_after_hours=app_settings.follow_up_after_hours,
+        )
     return mark_email_sent(db, lead)
 
 
@@ -182,11 +222,13 @@ def retry_lead_processing(
     app_settings: Settings = default_settings,
     sleep_fn: SleepFn = time.sleep,
 ) -> Lead:
-    """Safely retry failed AI analysis (MANUAL_REVIEW) or failed email delivery (FAILED)."""
+    """Safely retry failed AI analysis (MANUAL_REVIEW) or approved failed email delivery (FAILED)."""
     if lead.email_status == EmailStatus.SENDING.value:
         raise EmailDeliveryError(
             "Lead email is in uncertain SENDING state; manual reconciliation is required before retrying."
         )
+    if lead.email_status == EmailStatus.SENT.value and lead.processing_status == ProcessingStatus.ANALYZED.value:
+        return lead
 
     if lead.processing_status == ProcessingStatus.MANUAL_REVIEW.value:
         lead = mark_lead_analyzing(db, lead)
@@ -212,18 +254,38 @@ def retry_lead_processing(
         generated = generate_acknowledgement_email(lead, app_settings=app_settings)
         lead = save_generated_email(db, lead, generated.subject, generated.body)
         if lead.email_status != EmailStatus.SENT.value:
-            lead = mark_email_draft(db, lead)
+            # Regenerating email invalidates any prior approval
+            lead = record_human_approval_draft(
+                db,
+                lead,
+                generated.subject,
+                generated.body,
+                approve=False,
+            )
+            lead = mark_email_draft(
+                db,
+                lead,
+                follow_up_after_hours=app_settings.follow_up_after_hours,
+            )
         return lead
 
     if lead.email_status == EmailStatus.FAILED.value:
+        if not lead.email_approved:
+            raise EmailDeliveryError(
+                "Failed email must be reviewed and approved before retrying SMTP delivery."
+            )
         if not lead.email_subject or not lead.email_body:
-            generated = generate_acknowledgement_email(lead, app_settings=app_settings)
-            lead = save_generated_email(db, lead, generated.subject, generated.body)
+            raise EmailDeliveryError("Email subject and body are required before retrying.")
         lead = mark_email_sending(db, lead)
         try:
-            email_sender(lead.email, lead.email_subject or "", lead.email_body or "")
+            email_sender(lead.email, lead.email_subject, lead.email_body)
         except EmailDeliveryError as exc:
-            return mark_email_failed(db, lead, exc.user_message)
+            return mark_email_failed(
+                db,
+                lead,
+                exc.user_message,
+                follow_up_after_hours=app_settings.follow_up_after_hours,
+            )
         return mark_email_sent(db, lead)
 
     return lead

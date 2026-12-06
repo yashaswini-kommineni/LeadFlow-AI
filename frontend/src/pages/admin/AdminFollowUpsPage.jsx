@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, RefreshCw } from "lucide-react";
-import { fetchFollowUps, updateFollowUp } from "../api/leadsApi";
-import { StatusBadge } from "../components/StatusBadge";
+import { fetchAdminFollowUps, updateAdminFollowUp } from "../../api/leadsApi";
+import { StatusBadge } from "../../components/StatusBadge";
 
-export function FollowUpsPage() {
+export function AdminFollowUpsPage() {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -12,8 +12,7 @@ export function FollowUpsPage() {
     setLoading(true);
     setError("");
     try {
-      const items = await fetchFollowUps();
-      setLeads(items);
+      setLeads(await fetchAdminFollowUps());
     } catch (err) {
       setError(err.message || "Failed to load follow-up reminders.");
     } finally {
@@ -26,8 +25,9 @@ export function FollowUpsPage() {
   }, []);
 
   async function handleResolve(leadId) {
+    setError("");
     try {
-      await updateFollowUp(leadId, false);
+      await updateAdminFollowUp(leadId, false);
       await load();
     } catch (err) {
       setError(err.message || "Unable to resolve reminder.");
@@ -40,12 +40,11 @@ export function FollowUpsPage() {
         <div>
           <h1 className="page-title">Follow-Up Reminders</h1>
           <p className="page-subtitle">
-            Leads awaiting human review, draft approval, or retry after a failed delivery.
+            Non-spam leads awaiting review, draft approval, or retry. (Note: Does not automatically detect external customer email replies.)
           </p>
         </div>
         <button className="btn" onClick={load} disabled={loading}>
-          <RefreshCw size={15} />
-          Refresh
+          <RefreshCw size={15} /> Refresh
         </button>
       </div>
 
@@ -55,7 +54,7 @@ export function FollowUpsPage() {
         {loading ? (
           <p>Loading follow-up reminders...</p>
         ) : leads.length === 0 ? (
-          <p style={{ color: "var(--muted)" }}>All caught up — no pending follow-up reminders.</p>
+          <p style={{ color: "var(--muted)" }}>No pending follow-up reminders.</p>
         ) : (
           <table>
             <thead>
@@ -63,9 +62,8 @@ export function FollowUpsPage() {
                 <th>ID</th>
                 <th>Customer</th>
                 <th>Priority</th>
-                <th>AI Status</th>
                 <th>Email Status</th>
-                <th>Summary</th>
+                <th>Reminder Due</th>
                 <th>Action</th>
               </tr>
             </thead>
@@ -78,13 +76,15 @@ export function FollowUpsPage() {
                     <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{lead.company_name}</div>
                   </td>
                   <td><StatusBadge value={lead.priority} /></td>
-                  <td><StatusBadge value={lead.processing_status} /></td>
                   <td><StatusBadge value={lead.email_status} /></td>
-                  <td style={{ maxWidth: "320px" }}>{lead.summary || lead.enquiry_description}</td>
+                  <td>
+                    {lead.follow_up_due_at
+                      ? new Date(lead.follow_up_due_at).toLocaleString()
+                      : "Pending"}
+                  </td>
                   <td>
                     <button className="btn btn-success" onClick={() => handleResolve(lead.id)}>
-                      <CheckCircle2 size={15} />
-                      Mark Resolved
+                      <CheckCircle2 size={15} /> Mark Resolved
                     </button>
                   </td>
                 </tr>

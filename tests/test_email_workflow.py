@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.api.leads import get_app_settings
+from backend.app.core.auth import get_app_settings
 from backend.app.core.config import Settings
 from backend.app.core.constants import (
     EmailStatus,
@@ -70,8 +70,13 @@ def _make_client(
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: analyzer_fn
     app.dependency_overrides[get_email_sender] = lambda: email_sender_fn
-    app.dependency_overrides[get_app_settings] = lambda: app_settings
+    app.dependency_overrides[get_app_settings] = lambda: Settings(
+        **{**app_settings.__dict__, "admin_token": "test-admin-token"}
+    )
     return TestClient(app)
+
+
+ADMIN_HEADERS = {"X-Admin-Token": "test-admin-token"}
 
 
 def _sample_payload(**overrides) -> dict:
@@ -113,7 +118,8 @@ def test_end_to_end_draft_mode_generates_personalised_email_without_smtp(test_se
     with _make_client(test_session_factory, stub_analyzer, spy_sender, cfg) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        lead_id = resp.json()["id"]
+        body = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS).json()
         assert body["processing_status"] == ProcessingStatus.ANALYZED.value
         assert body["email_status"] == EmailStatus.DRAFT.value
         assert body["email_error"] is None
@@ -126,7 +132,7 @@ def test_end_to_end_draft_mode_generates_personalised_email_without_smtp(test_se
         assert "High" not in body["email_body"]
         assert len(smtp_calls) == 0
 
-        attempts_resp = client.get(f"/api/leads/{body['id']}/email-attempts")
+        attempts_resp = client.get(f"/api/admin/leads/{body['id']}/email-attempts", headers=ADMIN_HEADERS)
         assert attempts_resp.status_code == 200
         attempts = attempts_resp.json()
         assert len(attempts) == 1
@@ -183,13 +189,14 @@ def test_smtp_mode_success_sets_sent_and_records_attempt(test_session_factory) -
     with _make_client(test_session_factory, stub_analyzer, mock_sender, cfg) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        lead_id = resp.json()["id"]
+        body = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS).json()
         assert body["email_status"] == EmailStatus.SENT.value
         assert body["email_error"] is None
         assert len(sent_messages) == 1
         assert sent_messages[0][0] == "neha.kapoor@example.com"
 
-        attempts = client.get(f"/api/leads/{body['id']}/email-attempts").json()
+        attempts = client.get(f"/api/admin/leads/{body['id']}/email-attempts", headers=ADMIN_HEADERS).json()
         assert len(attempts) == 1
         assert attempts[0]["delivery_mode"] == "smtp"
         assert attempts[0]["outcome"] == "SENT"
@@ -244,7 +251,8 @@ def test_email_failure_preserves_lead_and_ai_analysis(test_session_factory) -> N
     with _make_client(test_session_factory, stub_analyzer, failing_sender, cfg) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        lead_id = resp.json()["id"]
+        body = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS).json()
         assert body["processing_status"] == ProcessingStatus.ANALYZED.value
         assert body["priority"] == "High"
         assert body["summary"] == "Veritas Cloud needs a B2B customer portal with SSO login."
@@ -253,7 +261,7 @@ def test_email_failure_preserves_lead_and_ai_analysis(test_session_factory) -> N
         assert body["email_subject"] is not None
         assert body["email_body"] is not None
 
-        attempts = client.get(f"/api/leads/{body['id']}/email-attempts").json()
+        attempts = client.get(f"/api/admin/leads/{body['id']}/email-attempts", headers=ADMIN_HEADERS).json()
         assert len(attempts) == 1
         assert attempts[0]["outcome"] == "FAILED"
         assert attempts[0]["error_message"] == "SMTP delivery failed: authentication error."
@@ -296,7 +304,8 @@ def test_manual_review_fallback_produces_safe_acknowledgement(test_session_facto
     with _make_client(test_session_factory, failing_analyzer, spy_sender, cfg) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        lead_id = resp.json()["id"]
+        body = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS).json()
         assert body["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
         assert body["email_status"] == EmailStatus.DRAFT.value
         assert "Neha Kapoor" in body["email_body"]
@@ -328,7 +337,7 @@ def test_spam_enquiry_never_triggers_smtp_even_in_smtp_mode(test_session_factory
             json=_sample_payload(enquiry_description="Buy 10000 SEO backlinks today!"),
         )
         assert resp.status_code == 201
-        body = resp.json()
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert body["email_status"] == EmailStatus.DRAFT.value
         assert len(smtp_calls) == 0
     app.dependency_overrides.clear()
@@ -423,9 +432,9 @@ def test_existing_lead_records_remain_intact(test_session_factory) -> None:
     cfg = Settings(email_mode="draft")
     with _make_client(test_session_factory, stub_analyzer, lambda *_: None, cfg) as client:
         assert client.post("/api/leads", json=_sample_payload()).status_code == 201
-        legacy_resp = client.get(f"/api/leads/{legacy_id}")
+        legacy_resp = client.get(f"/api/admin/leads/{legacy_id}", headers=ADMIN_HEADERS)
         assert legacy_resp.status_code == 200
         assert legacy_resp.json()["processing_status"] == "PENDING"
         assert legacy_resp.json()["email_status"] == "PENDING"
-        assert client.get(f"/api/leads/{legacy_id}/email-attempts").json() == []
+        assert client.get(f"/api/admin/leads/{legacy_id}/email-attempts", headers=ADMIN_HEADERS).json() == []
     app.dependency_overrides.clear()

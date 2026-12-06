@@ -1,12 +1,28 @@
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8010").replace(/\/$/, "");
+const TOKEN_STORAGE_KEY = "leadflow_admin_token";
 
-async function request(path, options = {}) {
+export function getStoredAdminToken() {
+  return sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+}
+
+export function setStoredAdminToken(token) {
+  sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+}
+
+export function clearStoredAdminToken() {
+  sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+}
+
+async function request(path, { method = "GET", body, token } = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers || {}),
-    },
-    ...options,
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
 
   let data = null;
@@ -17,6 +33,9 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && token) {
+      clearStoredAdminToken();
+    }
     let message = `Request failed with status ${response.status}.`;
     if (data && typeof data.detail === "string") {
       message = data.detail;
@@ -30,70 +49,93 @@ async function request(path, options = {}) {
     }
     const error = new Error(message);
     error.status = response.status;
-    error.payload = data;
     throw error;
   }
 
   return data;
 }
 
+// Public endpoints
 export function fetchHealth() {
   return request("/health");
 }
 
-export function submitLead(payload) {
-  return request("/api/leads", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+export function submitPublicEnquiry(payload) {
+  return request("/api/leads", { method: "POST", body: payload });
 }
 
-export function fetchLeads({
-  limit = 50,
+// Admin authentication
+export function verifyAdminToken(token) {
+  return request("/api/admin/auth/verify", { method: "POST", token });
+}
+
+// Protected admin endpoints
+export function fetchAdminStats() {
+  return request("/api/admin/stats", { token: getStoredAdminToken() });
+}
+
+export function fetchAdminLeads({
+  limit = 10,
   offset = 0,
   priority = "",
   email_status = "",
   processing_status = "",
   follow_up_needed = "",
   search = "",
+  sort_by = "id",
+  sort_order = "desc",
 } = {}) {
-  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+    sort_by,
+    sort_order,
+  });
   if (priority) params.set("priority", priority);
   if (email_status) params.set("email_status", email_status);
   if (processing_status) params.set("processing_status", processing_status);
   if (follow_up_needed !== "") params.set("follow_up_needed", String(follow_up_needed));
   if (search.trim()) params.set("search", search.trim());
-  return request(`/api/leads?${params.toString()}`);
+  return request(`/api/admin/leads?${params.toString()}`, { token: getStoredAdminToken() });
 }
 
-export function fetchLeadById(leadId) {
-  return request(`/api/leads/${leadId}`);
+export function fetchAdminLead(leadId) {
+  return request(`/api/admin/leads/${leadId}`, { token: getStoredAdminToken() });
 }
 
-export function fetchEmailAttempts(leadId) {
-  return request(`/api/leads/${leadId}/email-attempts`);
+export function fetchAdminEmailAttempts(leadId) {
+  return request(`/api/admin/leads/${leadId}/email-attempts`, { token: getStoredAdminToken() });
 }
 
-export function approveEmail(leadId, payload) {
-  return request(`/api/leads/${leadId}/approve-email`, {
+export function approveAdminEmail(leadId, payload) {
+  return request(`/api/admin/leads/${leadId}/approve-email`, {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: payload,
+    token: getStoredAdminToken(),
   });
 }
 
-export function updateFollowUp(leadId, followUpNeeded) {
-  return request(`/api/leads/${leadId}/follow-up`, {
+export function fetchAdminFollowUps() {
+  return request("/api/admin/follow-ups", { token: getStoredAdminToken() });
+}
+
+export function updateAdminFollowUp(leadId, followUpNeeded) {
+  return request(`/api/admin/leads/${leadId}/follow-up`, {
     method: "POST",
-    body: JSON.stringify({ follow_up_needed: followUpNeeded }),
+    body: { follow_up_needed: followUpNeeded },
+    token: getStoredAdminToken(),
   });
 }
 
-export function retryLead(leadId) {
-  return request(`/api/leads/${leadId}/retry`, {
-    method: "POST",
+export function fetchAdminInterrupted(staleAfterMinutes = 10) {
+  return request(`/api/admin/interrupted?stale_after_minutes=${staleAfterMinutes}`, {
+    token: getStoredAdminToken(),
   });
 }
 
-export function fetchFollowUps() {
-  return request("/api/leads/follow-ups");
+export function retryAdminLead(leadId) {
+  return request(`/api/admin/leads/${leadId}/retry`, {
+    method: "POST",
+    token: getStoredAdminToken(),
+  });
 }

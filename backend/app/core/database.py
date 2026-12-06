@@ -32,7 +32,11 @@ def _ensure_sqlite_schema_compatibility() -> None:
     expected_lead_columns = {
         "email_subject": "VARCHAR(255)",
         "email_body": "TEXT",
+        "email_approved": "BOOLEAN NOT NULL DEFAULT 0",
+        "email_approved_at": "DATETIME",
         "follow_up_needed": "BOOLEAN NOT NULL DEFAULT 0",
+        "follow_up_due_at": "DATETIME",
+        "follow_up_resolved_at": "DATETIME",
     }
     with engine.begin() as conn:
         rows = conn.execute(text("PRAGMA table_info(leads)")).fetchall()

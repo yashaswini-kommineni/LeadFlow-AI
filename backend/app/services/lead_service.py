@@ -223,13 +223,23 @@ def save_generated_email(db: Session, lead: Lead, subject: str, body: str) -> Le
         ) from exc
 
 
-def mark_email_draft(db: Session, lead: Lead, note: str | None = None) -> Lead:
+def mark_email_draft(
+    db: Session,
+    lead: Lead,
+    note: str | None = None,
+    follow_up_after_hours: int = 24,
+) -> Lead:
     """Mark lead email_status as DRAFT and record a traceable draft attempt."""
     try:
         lead.email_status = EmailStatus.DRAFT.value
         lead.email_error = note
-        # Flag non-spam drafts for human follow-up / approval
-        lead.follow_up_needed = lead.lead_category != "Spam or Irrelevant"
+        is_spam = lead.lead_category == "Spam or Irrelevant"
+        lead.follow_up_needed = not is_spam
+        if lead.follow_up_needed:
+            lead.follow_up_due_at = datetime.now(timezone.utc) + timedelta(hours=follow_up_after_hours)
+            lead.follow_up_resolved_at = None
+        else:
+            lead.follow_up_due_at = None
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -272,6 +282,7 @@ def mark_email_sent(db: Session, lead: Lead) -> Lead:
         lead.email_status = EmailStatus.SENT.value
         lead.email_error = None
         lead.follow_up_needed = False
+        lead.follow_up_resolved_at = datetime.now(timezone.utc)
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -293,12 +304,19 @@ def mark_email_sent(db: Session, lead: Lead) -> Lead:
         ) from exc
 
 
-def mark_email_failed(db: Session, lead: Lead, error_message: str) -> Lead:
+def mark_email_failed(
+    db: Session,
+    lead: Lead,
+    error_message: str,
+    follow_up_after_hours: int = 24,
+) -> Lead:
     """Mark email_status as FAILED and record the sanitized attempt error."""
     try:
         lead.email_status = EmailStatus.FAILED.value
         lead.email_error = error_message
         lead.follow_up_needed = True
+        lead.follow_up_due_at = datetime.now(timezone.utc) + timedelta(hours=follow_up_after_hours)
+        lead.follow_up_resolved_at = None
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -319,36 +337,61 @@ def mark_email_failed(db: Session, lead: Lead, error_message: str) -> Lead:
         ) from exc
 
 
-def record_human_approval_draft(db: Session, lead: Lead, subject: str, body: str) -> Lead:
-    """Persist human-reviewed email edits and record an approval audit entry."""
+def record_human_approval_draft(
+    db: Session,
+    lead: Lead,
+    subject: str,
+    body: str,
+    approve: bool = True,
+) -> Lead:
+    """Persist human-reviewed email edits and set or invalidate approval."""
     try:
         lead.email_subject = subject
         lead.email_body = body
         lead.email_error = None
+        if approve:
+            lead.email_approved = True
+            lead.email_approved_at = datetime.now(timezone.utc)
+            outcome = "APPROVED"
+        else:
+            lead.email_approved = False
+            lead.email_approved_at = None
+            outcome = "EDITED"
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
                 delivery_mode="human_approval",
-                outcome="APPROVED",
+                outcome=outcome,
                 error_message=None,
             )
         )
         db.commit()
         db.refresh(lead)
-        logger.info("lead_id=%s stage=human_approval event=draft_approved", lead.id)
+        logger.info("lead_id=%s stage=human_approval event=%s", lead.id, outcome.lower())
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
         logger.error("lead_id=%s stage=human_approval event=database_failure", lead.id)
         raise DatabaseOperationError(
-            f"Unable to save approved email edits for lead {lead.id}."
+            f"Unable to save email edits for lead {lead.id}."
         ) from exc
 
 
-def update_follow_up_status(db: Session, lead: Lead, follow_up_needed: bool) -> Lead:
-    """Update the follow_up_needed reminder flag for a lead."""
+def update_follow_up_status(
+    db: Session,
+    lead: Lead,
+    follow_up_needed: bool,
+    follow_up_after_hours: int = 24,
+) -> Lead:
+    """Update the follow_up_needed reminder flag and due/resolved timestamps."""
     try:
+        now = datetime.now(timezone.utc)
         lead.follow_up_needed = follow_up_needed
+        if follow_up_needed:
+            lead.follow_up_due_at = now + timedelta(hours=follow_up_after_hours)
+            lead.follow_up_resolved_at = None
+        else:
+            lead.follow_up_resolved_at = now
         db.commit()
         db.refresh(lead)
         logger.info(
@@ -365,6 +408,15 @@ def update_follow_up_status(db: Session, lead: Lead, follow_up_needed: bool) -> 
         ) from exc
 
 
+_SORTABLE_COLUMNS = {
+    "id": Lead.id,
+    "created_at": Lead.created_at,
+    "priority": Lead.priority,
+    "customer_name": Lead.customer_name,
+    "email_status": Lead.email_status,
+}
+
+
 def get_leads(
     db: Session,
     limit: int = 20,
@@ -374,8 +426,10 @@ def get_leads(
     processing_status: str | None = None,
     follow_up_needed: bool | None = None,
     search: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "desc",
 ) -> tuple[list[Lead], int]:
-    """Return a filtered, paginated list of leads ordered newest-first, plus total count."""
+    """Return a filtered, sorted, paginated list of leads plus total count."""
     try:
         stmt = select(Lead)
         count_stmt = select(func.count()).select_from(Lead)
@@ -404,10 +458,13 @@ def get_leads(
             stmt = stmt.where(*filters)
             count_stmt = count_stmt.where(*filters)
 
+        sort_col = _SORTABLE_COLUMNS.get(sort_by, Lead.id)
+        order_expr = sort_col.asc() if sort_order.lower() == "asc" else sort_col.desc()
+
         total = db.scalar(count_stmt) or 0
         items = list(
             db.scalars(
-                stmt.order_by(Lead.id.desc()).offset(offset).limit(limit)
+                stmt.order_by(order_expr).offset(offset).limit(limit)
             ).all()
         )
         return items, total
@@ -419,19 +476,97 @@ def get_leads(
 
 
 def get_follow_up_leads(db: Session) -> list[Lead]:
-    """Return all leads currently flagged for follow-up reminders."""
+    """Return all non-spam leads currently flagged for follow-up reminders."""
     try:
         return list(
             db.scalars(
                 select(Lead)
-                .where(Lead.follow_up_needed.is_(True))
-                .order_by(Lead.updated_at.asc())
+                .where(
+                    Lead.follow_up_needed.is_(True),
+                    or_(
+                        Lead.lead_category.is_(None),
+                        Lead.lead_category != "Spam or Irrelevant",
+                    ),
+                )
+                .order_by(Lead.follow_up_due_at.asc(), Lead.updated_at.asc())
             ).all()
         )
     except SQLAlchemyError as exc:
         logger.error("stage=follow_up event=database_failure")
         raise DatabaseOperationError(
             "Unable to retrieve follow-up leads due to a database error."
+        ) from exc
+
+
+def get_admin_stats(db: Session, smtp_configured: bool, email_mode: str) -> dict:
+    """Compute real aggregate statistics across all database records."""
+    try:
+        total_leads = db.scalar(select(func.count()).select_from(Lead)) or 0
+
+        priority_rows = db.execute(
+            select(Lead.priority, func.count()).group_by(Lead.priority)
+        ).all()
+        priority_counts = {"High": 0, "Medium": 0, "Low": 0, "Unassigned": 0}
+        for prio, cnt in priority_rows:
+            key = prio if prio in priority_counts else "Unassigned"
+            priority_counts[key] += cnt
+
+        email_rows = db.execute(
+            select(Lead.email_status, func.count()).group_by(Lead.email_status)
+        ).all()
+        email_status_counts = {"DRAFT": 0, "SENT": 0, "FAILED": 0, "PENDING": 0, "SENDING": 0}
+        for est, cnt in email_rows:
+            email_status_counts[est] = email_status_counts.get(est, 0) + cnt
+
+        proc_rows = db.execute(
+            select(Lead.processing_status, func.count()).group_by(Lead.processing_status)
+        ).all()
+        processing_status_counts = {"ANALYZED": 0, "MANUAL_REVIEW": 0, "PENDING": 0, "ANALYZING": 0}
+        for pst, cnt in proc_rows:
+            processing_status_counts[pst] = processing_status_counts.get(pst, 0) + cnt
+
+        svc_rows = db.execute(
+            select(
+                func.coalesce(Lead.requested_service, Lead.service_required),
+                func.count(),
+            ).group_by(func.coalesce(Lead.requested_service, Lead.service_required))
+        ).all()
+        service_counts = {svc: cnt for svc, cnt in svc_rows if svc}
+
+        follow_ups_due = (
+            db.scalar(
+                select(func.count())
+                .select_from(Lead)
+                .where(
+                    Lead.follow_up_needed.is_(True),
+                    or_(
+                        Lead.lead_category.is_(None),
+                        Lead.lead_category != "Spam or Irrelevant",
+                    ),
+                )
+            )
+            or 0
+        )
+
+        recent_leads = list(
+            db.scalars(select(Lead).order_by(Lead.id.desc()).limit(5)).all()
+        )
+
+        return {
+            "total_leads": total_leads,
+            "priority_counts": priority_counts,
+            "email_status_counts": email_status_counts,
+            "processing_status_counts": processing_status_counts,
+            "service_counts": service_counts,
+            "follow_ups_due": follow_ups_due,
+            "smtp_configured": smtp_configured,
+            "email_mode": email_mode,
+            "recent_leads": recent_leads,
+        }
+    except SQLAlchemyError as exc:
+        logger.error("stage=stats event=database_failure")
+        raise DatabaseOperationError(
+            "Unable to compute dashboard statistics due to a database error."
         ) from exc
 
 

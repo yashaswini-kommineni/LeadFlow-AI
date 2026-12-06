@@ -12,7 +12,8 @@ import pytest
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.api.leads import get_app_settings, get_sleep_fn
+from backend.app.api.leads import get_sleep_fn
+from backend.app.core.auth import get_app_settings
 from backend.app.core.config import Settings
 from backend.app.core.constants import (
     EmailStatus,
@@ -68,9 +69,14 @@ def _make_client(
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: analyzer_fn
     app.dependency_overrides[get_email_sender] = lambda: email_sender_fn
-    app.dependency_overrides[get_app_settings] = lambda: app_settings
+    app.dependency_overrides[get_app_settings] = lambda: Settings(
+        **{**app_settings.__dict__, "admin_token": "test-admin-token"}
+    )
     app.dependency_overrides[get_sleep_fn] = lambda: (sleep_fn or (lambda _s: None))
     return TestClient(app)
+
+
+ADMIN_HEADERS = {"X-Admin-Token": "test-admin-token"}
 
 
 def _sample_payload(**overrides) -> dict:
@@ -116,7 +122,7 @@ def test_transient_ai_failure_retries_with_backoff_and_succeeds(test_session_fac
     with _make_client(test_session_factory, flaky_analyzer, lambda *_: None, cfg, delays.append) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert body["processing_status"] == ProcessingStatus.ANALYZED.value
         assert body["email_status"] == EmailStatus.DRAFT.value
         assert body["retry_count"] == 2
@@ -145,7 +151,7 @@ def test_ai_retry_exhaustion_caps_delay_and_falls_back_to_manual_review(test_ses
     with _make_client(test_session_factory, always_transient, lambda *_: None, cfg, delays.append) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert body["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
         assert body["retry_count"] == 2
         assert body["email_status"] == EmailStatus.DRAFT.value
@@ -167,7 +173,7 @@ def test_permanent_ai_failure_does_not_retry(test_session_factory) -> None:
     with _make_client(test_session_factory, permanent_fail, lambda *_: None, cfg, delays.append) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert body["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
         assert body["retry_count"] == 0
         assert attempts["count"] == 1
@@ -188,11 +194,11 @@ def test_safe_smtp_pre_submit_retry_succeeds_and_records_attempts(test_session_f
     with _make_client(test_session_factory, lambda *_: _sample_analysis(), flaky_pre_submit_sender, cfg) as client:
         resp = client.post("/api/leads", json=_sample_payload())
         assert resp.status_code == 201
-        body = resp.json()
+        body = client.get(f"/api/admin/leads/{resp.json()['id']}", headers=ADMIN_HEADERS).json()
         assert body["email_status"] == EmailStatus.SENT.value
         assert smtp_calls["count"] == 2
 
-        attempts = client.get(f"/api/leads/{body['id']}/email-attempts").json()
+        attempts = client.get(f"/api/admin/leads/{body['id']}/email-attempts", headers=ADMIN_HEADERS).json()
         assert [a["outcome"] for a in attempts] == ["FAILED", "SENT"]
     app.dependency_overrides.clear()
 
@@ -306,7 +312,7 @@ def test_interrupted_leads_endpoint_identifies_stale_records_only(test_session_f
         db.commit()
 
     with _make_client(test_session_factory, lambda *_: _sample_analysis(), lambda *_: None, Settings()) as client:
-        resp = client.get("/api/leads/interrupted?stale_after_minutes=10")
+        resp = client.get("/api/admin/interrupted?stale_after_minutes=10", headers=ADMIN_HEADERS)
         assert resp.status_code == 200
         names = {item["customer_name"] for item in resp.json()}
         assert names == {"Stale Analyzing", "Stale Sending"}

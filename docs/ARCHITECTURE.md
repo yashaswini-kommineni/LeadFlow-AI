@@ -1,7 +1,7 @@
 # System Architecture — LeadFlow AI
 
-> **Implementation Status Notice (Updated in Phase 6):**
-> - **IMPLEMENTED (Phases 1–6):** Complete FastAPI backend (CORS, lead capture, validation, SHA-256 duplicate protection, SQLite + SQLAlchemy `Lead` & `EmailAttempt`, Gemini AI analysis with bounded retries, plain-text email generation & SMTP/draft delivery, structured logging, follow-up reminders, human email approval, manual retry) AND React + Vite frontend (`frontend/`).
+> **Implementation Status Notice (Updated in Phase 6B):**
+> - **IMPLEMENTED (Phases 1–6B):** Public customer enquiry API (`POST /api/leads` returning minimal acknowledgement) + protected `/api/admin/*` APIs (`ADMIN_TOKEN` via `hmac.compare_digest`), SQLite + SQLAlchemy (`Lead` with `email_approved`, `follow_up_due_at`, `follow_up_resolved_at` + `EmailAttempt`), Gemini AI analysis with bounded retries, plain-text email generation & SMTP/draft delivery, structured logging, AND separated React + Vite Customer Website (`PublicLayout`) and Employee Admin Workspace (`AdminLayout`).
 > - **PENDING (Phases 7–8):** Final end-to-end audit, submission screenshots, and 3–5 minute demonstration video.
 
 ---

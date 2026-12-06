@@ -7,7 +7,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.api.leads import get_app_settings, get_sleep_fn
+from backend.app.api.leads import get_sleep_fn
+from backend.app.core.auth import get_app_settings
 from backend.app.core.config import Settings
 from backend.app.core.constants import (
     EmailStatus,
@@ -18,9 +19,12 @@ from backend.app.core.constants import (
 )
 from backend.app.core.database import Base, get_db
 from backend.app.main import app
+from backend.app.models.lead import Lead
 from backend.app.schemas.ai import AIAnalysis
 from backend.app.services.ai_service import AIAnalysisError, get_lead_analyzer
 from backend.app.services.email_service import EmailDeliveryError, get_email_sender
+
+ADMIN_HEADERS = {"X-Admin-Token": "test-admin-token"}
 
 
 @pytest.fixture()
@@ -54,7 +58,9 @@ def _make_client(
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: analyzer_fn
     app.dependency_overrides[get_email_sender] = lambda: email_sender_fn
-    app.dependency_overrides[get_app_settings] = lambda: app_settings
+    app.dependency_overrides[get_app_settings] = lambda: Settings(
+        **{**app_settings.__dict__, "admin_token": "test-admin-token"}
+    )
     app.dependency_overrides[get_sleep_fn] = lambda: (lambda _s: None)
     return TestClient(app)
 
@@ -103,27 +109,31 @@ def test_dashboard_filters_and_follow_up_reminders(test_session_factory) -> None
             ),
         )
         assert r1.status_code == 201 and r2.status_code == 201
-        assert r1.json()["follow_up_needed"] is True
-        assert r2.json()["follow_up_needed"] is False
+        l1 = client.get(f"/api/admin/leads/{r1.json()['id']}", headers=ADMIN_HEADERS).json()
+        l2 = client.get(f"/api/admin/leads/{r2.json()['id']}", headers=ADMIN_HEADERS).json()
+        assert l1["follow_up_needed"] is True
+        assert l2["follow_up_needed"] is False
 
         # Filter by priority=High & search=CloudNine
-        filtered = client.get("/api/leads?priority=High&search=CloudNine").json()
+        filtered = client.get("/api/admin/leads?priority=High&search=CloudNine", headers=ADMIN_HEADERS).json()
         assert filtered["total"] == 1
         assert filtered["items"][0]["customer_name"] == "Asha Verma"
 
-        # Follow-ups endpoint
-        follow_ups = client.get("/api/leads/follow-ups").json()
+        # Follow-ups endpoint excludes spam
+        follow_ups = client.get("/api/admin/follow-ups", headers=ADMIN_HEADERS).json()
         assert len(follow_ups) == 1
-        assert follow_ups[0]["id"] == r1.json()["id"]
+        assert follow_ups[0]["id"] == l1["id"]
 
         # Resolve follow-up reminder manually
         resolved = client.post(
-            f"/api/leads/{r1.json()['id']}/follow-up",
+            f"/api/admin/leads/{l1['id']}/follow-up",
             json={"follow_up_needed": False},
+            headers=ADMIN_HEADERS,
         )
         assert resolved.status_code == 200
         assert resolved.json()["follow_up_needed"] is False
-        assert client.get("/api/leads/follow-ups").json() == []
+        assert resolved.json()["follow_up_resolved_at"] is not None
+        assert client.get("/api/admin/follow-ups", headers=ADMIN_HEADERS).json() == []
     app.dependency_overrides.clear()
 
 
@@ -139,25 +149,33 @@ def test_human_approval_workflow_edit_and_send(test_session_factory) -> None:
 
         # Approve edits without sending immediately
         draft_edit = client.post(
-            f"/api/leads/{lead_id}/approve-email",
-            json={"subject": "Approved Subject", "body": "Approved custom body", "send_immediately": False},
+            f"/api/admin/leads/{lead_id}/approve-email",
+            json={
+                "subject": "Approved Subject",
+                "body": "Approved custom body",
+                "approve": True,
+                "send_immediately": False,
+            },
+            headers=ADMIN_HEADERS,
         )
         assert draft_edit.status_code == 200
         assert draft_edit.json()["email_subject"] == "Approved Subject"
+        assert draft_edit.json()["email_approved"] is True
         assert draft_edit.json()["email_status"] == EmailStatus.DRAFT.value
         assert len(sent) == 0
 
         # Approve and send immediately via SMTP
         sent_resp = client.post(
-            f"/api/leads/{lead_id}/approve-email",
-            json={"send_immediately": True},
+            f"/api/admin/leads/{lead_id}/approve-email",
+            json={"approve": True, "send_immediately": True},
+            headers=ADMIN_HEADERS,
         )
         assert sent_resp.status_code == 200
         assert sent_resp.json()["email_status"] == EmailStatus.SENT.value
         assert sent_resp.json()["follow_up_needed"] is False
         assert len(sent) == 1
 
-        attempts = client.get(f"/api/leads/{lead_id}/email-attempts").json()
+        attempts = client.get(f"/api/admin/leads/{lead_id}/email-attempts", headers=ADMIN_HEADERS).json()
         assert [a["outcome"] for a in attempts] == ["DRAFT", "APPROVED", "APPROVED", "SENT"]
     app.dependency_overrides.clear()
 
@@ -176,25 +194,26 @@ def test_manual_retry_recovers_manual_review_and_failed_email(test_session_facto
 
     cfg = Settings(email_mode="smtp")
     with _make_client(test_session_factory, analyzer, sender, cfg) as client:
-        lead = client.post("/api/leads", json=_sample_payload()).json()
+        lead_id = client.post("/api/leads", json=_sample_payload()).json()["id"]
+        lead = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS).json()
         assert lead["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
         assert lead["email_status"] == EmailStatus.FAILED.value
 
         # Retry AI analysis -> becomes ANALYZED + DRAFT
         state["ai_fail"] = False
-        retried_ai = client.post(f"/api/leads/{lead['id']}/retry").json()
+        retried_ai = client.post(f"/api/admin/leads/{lead_id}/retry", headers=ADMIN_HEADERS).json()
         assert retried_ai["processing_status"] == ProcessingStatus.ANALYZED.value
         assert retried_ai["summary"] is not None
 
-        # Simulate FAILED email and retry SMTP -> SENT
+        # Simulate approved FAILED email and retry SMTP -> SENT
         state["smtp_fail"] = False
         with test_session_factory() as db:
-            from backend.app.models.lead import Lead
-            row = db.get(Lead, lead["id"])
+            row = db.get(Lead, lead_id)
             row.email_status = EmailStatus.FAILED.value
+            row.email_approved = True
             db.commit()
 
-        retried_email = client.post(f"/api/leads/{lead['id']}/retry").json()
+        retried_email = client.post(f"/api/admin/leads/{lead_id}/retry", headers=ADMIN_HEADERS).json()
         assert retried_email["email_status"] == EmailStatus.SENT.value
     app.dependency_overrides.clear()
 

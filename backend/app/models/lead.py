@@ -49,10 +49,23 @@ class Lead(Base):
         default=EmailStatus.PENDING.value,
     )
 
-    # Planned fields for future email draft & follow-up features (Phase 4+)
+    # Planned fields for email draft, human approval & follow-up features
     email_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
     email_body: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_approved: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     follow_up_needed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    follow_up_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    follow_up_resolved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     # Deterministic SHA-256 fingerprint preventing duplicate submissions at DB level
     duplicate_fingerprint: Mapped[str] = mapped_column(

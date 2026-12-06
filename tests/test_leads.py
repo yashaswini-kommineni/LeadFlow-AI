@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
-from backend.app.api.leads import get_app_settings
+from backend.app.core.auth import get_app_settings
 from backend.app.core.config import Settings
 from backend.app.core.constants import EmailStatus, ProcessingStatus, ServiceCategory
 from backend.app.core.database import Base, get_db
@@ -17,6 +17,8 @@ from backend.app.main import app
 from backend.app.models.lead import Lead
 from backend.app.services.ai_service import AIAnalysisError, get_lead_analyzer
 from backend.app.services.lead_service import DuplicateLeadError, create_lead
+
+ADMIN_HEADERS = {"X-Admin-Token": "test-admin-token"}
 
 
 @pytest.fixture()
@@ -51,7 +53,10 @@ def client(test_session_factory) -> Generator[TestClient, None, None]:
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: disabled_analyzer
-    app.dependency_overrides[get_app_settings] = lambda: Settings(email_mode="draft")
+    app.dependency_overrides[get_app_settings] = lambda: Settings(
+        email_mode="draft",
+        admin_token="test-admin-token",
+    )
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -83,8 +88,13 @@ def test_valid_lead_submission_preserves_original_and_leaves_ai_null(client, tes
 
     response = client.post("/api/leads", json=payload)
     assert response.status_code == 201
+    ack = response.json()
+    assert ack["id"] >= 1
+    assert "Aarav Sharma" in ack["message"]
 
-    body = response.json()
+    admin_resp = client.get(f"/api/admin/leads/{ack['id']}", headers=ADMIN_HEADERS)
+    assert admin_resp.status_code == 200
+    body = admin_resp.json()
     assert body["id"] >= 1
     assert body["customer_name"] == "Aarav Sharma"
     assert body["email"] == "aarav.sharma@example.com"
@@ -208,14 +218,14 @@ def test_different_enquiry_from_same_customer_succeeds(client, test_session_fact
 
 # 11. Retrieve all leads (empty and populated)
 def test_list_leads_empty_and_populated(client) -> None:
-    empty_resp = client.get("/api/leads")
+    empty_resp = client.get("/api/admin/leads", headers=ADMIN_HEADERS)
     assert empty_resp.status_code == 200
     assert empty_resp.json() == {"items": [], "total": 0, "limit": 20, "offset": 0}
 
     client.post("/api/leads", json=_valid_payload(enquiry_description="First enquiry"))
     client.post("/api/leads", json=_valid_payload(enquiry_description="Second enquiry"))
 
-    list_resp = client.get("/api/leads?limit=1&offset=0")
+    list_resp = client.get("/api/admin/leads?limit=1&offset=0", headers=ADMIN_HEADERS)
     assert list_resp.status_code == 200
     data = list_resp.json()
     assert data["total"] == 2
@@ -230,7 +240,7 @@ def test_retrieve_existing_lead(client) -> None:
     created = client.post("/api/leads", json=_valid_payload()).json()
     lead_id = created["id"]
 
-    resp = client.get(f"/api/leads/{lead_id}")
+    resp = client.get(f"/api/admin/leads/{lead_id}", headers=ADMIN_HEADERS)
     assert resp.status_code == 200
     assert resp.json()["id"] == lead_id
     assert resp.json()["customer_name"] == "Aarav Sharma"
@@ -238,7 +248,7 @@ def test_retrieve_existing_lead(client) -> None:
 
 # 13. Retrieve a nonexistent lead
 def test_retrieve_nonexistent_lead_returns_404(client) -> None:
-    resp = client.get("/api/leads/99999")
+    resp = client.get("/api/admin/leads/99999", headers=ADMIN_HEADERS)
     assert resp.status_code == 404
     assert "not found" in resp.json()["detail"].lower()
 
