@@ -106,14 +106,14 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 
 | Req ID | Category | Deliverable / Guideline | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| DEL-01 | Deliverable | Complete source code organised logically. | Modular `backend/`, `frontend/`, `tests/`, `docs/`. | PDF p.9 | IN_PROGRESS (Phase 1 skeleton) | — |
-| DEL-02 | Deliverable | GitHub repository link with meaningful commit history. | Git initialized locally; user will push to GitHub. | PDF p.9 | IN_PROGRESS (Git init pending user identity) | — |
-| DEL-03 | Deliverable | `README.md` with setup, run instructions, config, decisions, assumptions, mocks, error handling. | Initial `README.md` in Phase 1; finalised in Phase 8. | PDF p.9 | IN_PROGRESS (Phase 1 baseline) | — |
-| DEL-04 | Deliverable | Architecture / workflow diagram. | Mermaid diagrams in `docs/ARCHITECTURE.md` & `README.md`. | PDF p.9 | IN_PROGRESS (Proposed diagrams created) | — |
-| DEL-05 | Deliverable | Database schema documented. | Documented in `docs/ARCHITECTURE.md` (proposed) & `README.md` (final). | PDF p.9 | IN_PROGRESS (Proposed schema documented) | — |
-| DEL-06 | Deliverable | API documentation (inputs, outputs, error responses). | FastAPI Swagger `/docs` + `docs/ARCHITECTURE.md`. | PDF p.9 | IN_PROGRESS (Health endpoints live) | `tests/test_health.py` |
-| DEL-07 | Deliverable | Screenshots of successful executions and error scenarios. | Stored in `screenshots/` during Phase 7/8. | PDF p.9 | PENDING | — |
-| DEL-08 | Deliverable | Demonstration video (3–5 minutes). | Recorded by candidate after Phase 7/8. | PDF p.9 | PENDING | — |
-| DEL-09 | Deliverable | Challenges and solutions written explanation. | Included in `README.md` and phase reports. | PDF p.9 | PENDING | — |
-| DEL-10 | Deliverable | `.env.example` listing all required env vars without real values. | Created in root directory. | PDF p.10 | IMPLEMENTED | Verified no real secrets |
-| SEC-01 | Security | No hardcoded secrets, `.env` and confidential PDF excluded via `.gitignore`. | `.gitignore` excludes `.env`, `.venv/`, `*.db`, `Junior_AI_Automation_Assignment.pdf`. | PDF p.12–13 | IMPLEMENTED | Verified via `git status` |
+| DEL-01 | Deliverable | Complete source code organised logically. | Modular `backend/`, `frontend/`, `tests/`, `docs/`. | PDF p.9 | IMPLEMENTED | Verified structure |
+| DEL-02 | Deliverable | GitHub repository link with meaningful commit history. | Local Git history complete across Phases 1–8; user pushes to GitHub remote. | PDF p.9 | READY_FOR_PUSH | `git log --oneline` |
+| DEL-03 | Deliverable | `README.md` with setup, run instructions, config, decisions, assumptions, mocks, error handling. | Final evaluator-ready `README.md` completed in Phase 8. | PDF p.9 | IMPLEMENTED | Verified against codebase |
+| DEL-04 | Deliverable | Architecture / workflow diagram. | Mermaid diagrams in `docs/ARCHITECTURE.md` & `README.md`. | PDF p.9 | IMPLEMENTED | Consistent with code |
+| DEL-05 | Deliverable | Database schema documented. | `leads` and `email_attempts` documented in `docs/ARCHITECTURE.md` & `README.md`. | PDF p.9 | IMPLEMENTED | Matches ORM models |
+| DEL-06 | Deliverable | API documentation (inputs, outputs, error responses). | FastAPI Swagger `/docs`, `README.md`, and `docs/ARCHITECTURE.md`. | PDF p.9 | IMPLEMENTED | `tests/test_health.py`, `tests/test_leads.py`, `tests/test_admin_security.py` |
+| DEL-07 | Deliverable | Screenshots of successful executions and error scenarios. | Capture guide created in `docs/SCREENSHOT_CAPTURE_GUIDE.md`; user captures into `screenshots/`. | PDF p.9 | GUIDE_READY (User Capture Pending) | — |
+| DEL-08 | Deliverable | Demonstration video (3–5 minutes). | Script prepared in `docs/DEMO_VIDEO_SCRIPT.md`; user records 3–5 min demo. | PDF p.9 | SCRIPT_READY (User Recording Pending) | — |
+| DEL-09 | Deliverable | Challenges and solutions written explanation. | Dedicated `docs/CHALLENGES_AND_SOLUTIONS.md` + `README.md` summary. | PDF p.9 | IMPLEMENTED | Verified against project history |
+| DEL-10 | Deliverable | `.env.example` listing all required env vars without real values. | Created in root directory with safe placeholders. | PDF p.10 | IMPLEMENTED | Verified via `scripts/check_secrets.py` |
+| SEC-01 | Security | No hardcoded secrets, `.env` and confidential PDF excluded via `.gitignore`. | `.gitignore` excludes `.env`, `.venv/`, `*.db`, `logs/`, `Junior_AI_Automation_Assignment.pdf`. | PDF p.12–13 | IMPLEMENTED | `scripts/check_secrets.py` (`0` patterns) |
