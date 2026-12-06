@@ -1,0 +1,119 @@
+# Requirements Traceability Matrix
+
+This matrix maps every mandatory requirement, acceptance criterion, error scenario, and deliverable from `Junior_AI_Automation_Assignment.pdf` to its proposed implementation and current verification status.
+
+**Status Legend:**
+- `PENDING` — Not yet implemented (scheduled for Phases 2–8).
+- `IN_PROGRESS` — Partially implemented in Phase 1.
+- `IMPLEMENTED` — Implemented and verified with tests.
+
+---
+
+## Module 1: Lead Capture and API Integration (PDF Page 3)
+
+| Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| M1-R1 | Module 1 | Provide a lead submission interface (web form, HTTP API endpoint, or both). | `POST /api/leads` FastAPI endpoint + React/Vite submission form. | PDF p.3; `backend/app/api/`, `frontend/` | PENDING | — |
+| M1-R2 | Module 1 | Accept fields: customer name, email address, company name, service required, enquiry description. | Pydantic `LeadCreate` schema in `backend/app/schemas/`. | PDF p.3; `backend/app/schemas/` | PENDING | — |
+| M1-R3 | Module 1 | Validate all incoming data before further processing (required fields, email format, length limits). | Pydantic field validators (`EmailStr`, min/max lengths, non-empty stripped strings). | PDF p.3; `backend/app/schemas/` | PENDING | — |
+| M1-R4 | Module 1 | Return clear, meaningful responses for successful and failed submissions. | Structured JSON success (`201`/`200`) and HTTP `422`/`400` validation error payloads. | PDF p.3; `backend/app/api/` | PENDING | — |
+| M1-R5 | Module 1 | Receive and process submitted data using Python or Node.js. | Python 3.14 + FastAPI backend. | PDF p.3; `backend/app/main.py` | IN_PROGRESS (Health skeleton only) | `tests/test_health.py` |
+| M1-AC1 | Module 1 | Valid submission is accepted and passed into the workflow. | `POST /api/leads` triggers orchestrator after validation. | PDF p.3 | PENDING | — |
+| M1-AC2 | Module 1 | Invalid submission is rejected with descriptive message and not processed further. | FastAPI/Pydantic rejects before DB, AI, or email calls. | PDF p.3 | PENDING | — |
+| M1-AC3 | Module 1 | Endpoint behaviour (inputs, outputs, status codes) is documented. | Swagger `/docs` + `docs/ARCHITECTURE.md` + `README.md`. | PDF p.3 | IN_PROGRESS (Health endpoints in `/docs`) | `tests/test_health.py` |
+
+---
+
+## Module 2: AI-Powered Lead Analysis (PDF Pages 3–4)
+
+| Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| M2-R1 | Module 2 | Integrate an LLM through a hosted API or locally hosted model. | Google Gemini API via official `google-genai` SDK. | PDF p.3; `backend/app/services/` | PENDING | — |
+| M2-R2 | Module 2 | AI understands enquiry and identifies requested service. | Prompt + structured JSON field `requested_service` mapped to defined service list + `Other`. | PDF p.3; `backend/app/prompts/` | PENDING | — |
+| M2-R3 | Module 2 | AI categorises lead and assigns priority (`High`, `Medium`, `Low`). | Structured JSON fields `lead_category`, `priority`, `priority_reason`. | PDF p.3 | PENDING | — |
+| M2-R4 | Module 2 | AI identifies primary requirements and generates a short summary. | Structured JSON fields `primary_requirements` (list) and `summary` (string). | PDF p.3 | PENDING | — |
+| M2-R5 | Module 2 | AI response follows a structured JSON format that you define. | `response_mime_type="application/json"` + Pydantic `LeadAnalysisSchema`. | PDF p.3–4; `backend/app/schemas/` | PENDING | — |
+| M2-R6 | Module 2 | Define and document priority criteria and category list. | Documented in `docs/ARCHITECTURE.md`, `README.md`, and prompt file. | PDF p.3 | PENDING | — |
+| M2-R7 | Module 2 | Prompts stored in repository and explainable. | Version-controlled prompt templates in `backend/app/prompts/`. | PDF p.4 | PENDING | — |
+| M2-R8 | Module 2 | AI output parsed and validated before use anywhere else. | Strict `json.loads` + Pydantic `model_validate` before DB update or email generation. | PDF p.4 | PENDING | — |
+| M2-AC1 | Module 2 | Structured output produced consistently for varied, vague, short, off-topic enquiries. | Prompt instructions + edge-case test suite (10+ enquiries). | PDF p.4 | PENDING | — |
+| M2-AC2 | Module 2 | Priority decisions are defensible and consistent with documented criteria. | Explicit rubric in prompt + `priority_reason` stored per lead. | PDF p.4 | PENDING | — |
+| M2-AC3 | Module 2 | Malformed or incomplete AI output never reaches database unchecked. | Validation gate rejects malformed JSON and flags lead for manual review. | PDF p.4 | PENDING | — |
+
+---
+
+## Module 3: Automated Email Integration (PDF Pages 4–5)
+
+| Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| M3-R1 | Module 3 | Integrate an email service or SMTP. | Python `smtplib` + `email.message.EmailMessage` with configurable `EMAIL_MODE` (`smtp` or `draft`). | PDF p.4; `backend/app/services/` | PENDING | — |
+| M3-R2 | Module 3 | Personalised acknowledgement email including customer name and enquiry reference. | Email template populated with customer name, company, service, and summary/requirements. | PDF p.4 | PENDING | — |
+| M3-R3 | Module 3 | Suitable response based on nature of enquiry (acknowledging requirement + next steps). | Context-aware response body tailored to category/requirements. | PDF p.4 | PENDING | — |
+| M3-R4 | Module 3 | Send automatically or generate ready-to-review draft; state approach clearly. | Configurable `EMAIL_MODE` (`draft` default for safe local testing, `smtp` for live delivery), documented in README. | PDF p.4 | PENDING | — |
+| M3-R5 | Module 3 | Handle email failures properly and record outcome of every delivery attempt. | Catch `smtplib.SMTPException`/network errors; update `email_status` and `error_message` in DB. | PDF p.4 | PENDING | — |
+| M3-R6 | Module 3 | Email content must not make unguaranteed commitments (exact prices, delivery dates). | Prompt/template guardrails prohibiting binding quotes or fixed delivery promises. | PDF p.5 | PENDING | — |
+| M3-AC1 | Module 3 | Emails are personalised and relevant to the enquiry, not generic. | Verified across varied test enquiries. | PDF p.5 | PENDING | — |
+| M3-AC2 | Module 3 | Failed delivery does not crash workflow or cause lead loss. | Lead & AI analysis remain saved; API returns controlled response. | PDF p.5 | PENDING | — |
+| M3-AC3 | Module 3 | Outcome of each email attempt is visible in stored lead record. | `email_status`, `email_error`, `retry_count` persisted in SQLite. | PDF p.5 | PENDING | — |
+
+---
+
+## Module 4: Database Integration (PDF Page 5)
+
+| Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| M4-R1 | Module 4 | Use SQLite, MySQL, PostgreSQL, or other suitable database. | SQLite with SQLAlchemy ORM (`leadflow.db`). | PDF p.5; `backend/app/models/` | PENDING | — |
+| M4-R2 | Module 4 | Appropriate schema with suitable data types, primary key, and constraints. | `leads` table with integer PK, NOT NULL constraints, indexed email, check/enum statuses. | PDF p.5 | PENDING | — |
+| M4-R3 | Module 4 | Store all 10 required fields (Lead ID, Customer name, Email, Company name, Original enquiry, Service category, AI summary, Priority, Timestamp, Email status). | All 10 mandatory columns + operational fields (`processing_status`, `priority_reason`, `primary_requirements`, `retry_count`, etc.). | PDF p.5 | PENDING | — |
+| M4-R4 | Module 4 | Update email status after each delivery attempt. | Explicit DB commit after email send/draft/fail. | PDF p.5 | PENDING | — |
+| M4-R5 | Module 4 | Provide a way to view stored leads (query script, API endpoint, or view). | `GET /api/leads` and `GET /api/leads/{id}` + React Lead Dashboard. | PDF p.5 | PENDING | — |
+| M4-AC1 | Module 4 | Every successfully processed lead is stored with its AI analysis. | Verified via DB query / API response tests. | PDF p.5 | PENDING | — |
+| M4-AC2 | Module 4 | Schema is documented and design choices explainable. | Documented in `docs/ARCHITECTURE.md` and `README.md`. | PDF p.5 | PENDING | — |
+| M4-AC3 | Module 4 | Data integrity protected against duplicate records. | Duplicate detection rule before inserting/processing new lead. | PDF p.5 | PENDING | — |
+
+---
+
+## Module 5: Workflow Automation (PDF Page 6)
+
+| Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| M5-R1 | Module 5 | Workflow runs end-to-end from a single submission with minimal manual intervention. | Python workflow orchestrator service executing all 8 stages sequentially. | PDF p.6; `backend/app/services/` | PENDING | — |
+| M5-R2 | Module 5 | Outcome of each stage is traceable (status fields or logs). | `processing_status` + `email_status` + structured Python logging. | PDF p.6 | PENDING | — |
+| M5-R3 | Module 5 | Failure at any stage handled deliberately without silent data loss. | Persist-before-AI pattern + explicit exception handling per stage. | PDF p.6 | PENDING | — |
+| M5-R4 | Module 5 | Provide architecture/workflow diagram matching implementation. | Mermaid diagrams in `docs/ARCHITECTURE.md` and `README.md`. | PDF p.6 | IN_PROGRESS (Proposed diagrams in `docs/ARCHITECTURE.md`) | — |
+| M5-AC1 | Module 5 | One submission triggers complete sequence without further action. | End-to-end integration test on `POST /api/leads`. | PDF p.6 | PENDING | — |
+| M5-AC2 | Module 5 | Diagram, README, and actual behaviour are consistent. | Verified during Phase 7/8 audit. | PDF p.6 | PENDING | — |
+
+---
+
+## Module 6: Error Handling and Reliability (PDF Pages 6–7)
+
+| Req ID | Module | Error Scenario / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| M6-S1 | Module 6 | Invalid input (rejected, nothing stored, no AI/email call). | Pydantic validation rejects at API boundary (`422`). | PDF p.6 | PENDING | — |
+| M6-S2 | Module 6 | Missing customer information (missing/empty fields identified specifically). | Pydantic error details list exact missing/empty fields. | PDF p.6 | PENDING | — |
+| M6-S3 | Module 6 | LLM or API failure (timeouts, rate limits, auth errors, unavailability; lead not lost, graceful fallback). | Lead already saved with `pending` status; fallback updates `processing_status="needs_manual_review"` and logs error. | PDF p.7 | PENDING | — |
+| M6-S4 | Module 6 | Invalid AI-generated JSON (detected, recovers/falls back, unvalidated output never stored). | Strict Pydantic validation; malformed output discarded and lead flagged for manual review. | PDF p.7 | PENDING | — |
+| M6-S5 | Module 6 | Database connection failure (no crash, no false success, no silent drop). | SQLAlchemy `SQLAlchemyError` handler returns HTTP `503` with clear error message. | PDF p.7 | PENDING | — |
+| M6-S6 | Module 6 | Email delivery failure (recorded in email status; lead & analysis remain stored and retriable). | `email_status="failed"` + `error_message` saved; lead remains queryable/retriable. | PDF p.7 | PENDING | — |
+| M6-S7 | Module 6 | Duplicate lead submissions (detected using documented rule; duplicate records/emails avoided). | Check normalized email + enquiry/time window; return `409 Conflict` or existing lead reference without re-sending email. | PDF p.7 | PENDING | — |
+| M6-AC1 | Module 6 | Each scenario tested with evidence (test output, logs, screenshots). | Pytest suite + `screenshots/` evidence. | PDF p.7 | PENDING | — |
+| M6-AC2 | Module 6 | Fallback mechanisms explained clearly and trade-offs understood. | Documented in `README.md` and `docs/ARCHITECTURE.md`. | PDF p.7 | PENDING | — |
+
+---
+
+## Deliverables & Security (PDF Pages 9–13)
+
+| Req ID | Category | Deliverable / Guideline | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| DEL-01 | Deliverable | Complete source code organised logically. | Modular `backend/`, `frontend/`, `tests/`, `docs/`. | PDF p.9 | IN_PROGRESS (Phase 1 skeleton) | — |
+| DEL-02 | Deliverable | GitHub repository link with meaningful commit history. | Git initialized locally; user will push to GitHub. | PDF p.9 | IN_PROGRESS (Git init pending user identity) | — |
+| DEL-03 | Deliverable | `README.md` with setup, run instructions, config, decisions, assumptions, mocks, error handling. | Initial `README.md` in Phase 1; finalised in Phase 8. | PDF p.9 | IN_PROGRESS (Phase 1 baseline) | — |
+| DEL-04 | Deliverable | Architecture / workflow diagram. | Mermaid diagrams in `docs/ARCHITECTURE.md` & `README.md`. | PDF p.9 | IN_PROGRESS (Proposed diagrams created) | — |
+| DEL-05 | Deliverable | Database schema documented. | Documented in `docs/ARCHITECTURE.md` (proposed) & `README.md` (final). | PDF p.9 | IN_PROGRESS (Proposed schema documented) | — |
+| DEL-06 | Deliverable | API documentation (inputs, outputs, error responses). | FastAPI Swagger `/docs` + `docs/ARCHITECTURE.md`. | PDF p.9 | IN_PROGRESS (Health endpoints live) | `tests/test_health.py` |
+| DEL-07 | Deliverable | Screenshots of successful executions and error scenarios. | Stored in `screenshots/` during Phase 7/8. | PDF p.9 | PENDING | — |
+| DEL-08 | Deliverable | Demonstration video (3–5 minutes). | Recorded by candidate after Phase 7/8. | PDF p.9 | PENDING | — |
+| DEL-09 | Deliverable | Challenges and solutions written explanation. | Included in `README.md` and phase reports. | PDF p.9 | PENDING | — |
+| DEL-10 | Deliverable | `.env.example` listing all required env vars without real values. | Created in root directory. | PDF p.10 | IMPLEMENTED | Verified no real secrets |
+| SEC-01 | Security | No hardcoded secrets, `.env` and confidential PDF excluded via `.gitignore`. | `.gitignore` excludes `.env`, `.venv/`, `*.db`, `Junior_AI_Automation_Assignment.pdf`. | PDF p.12–13 | IMPLEMENTED | Verified via `git status` |
