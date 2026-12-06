@@ -326,3 +326,30 @@ def test_sqlite_migration_preserves_existing_legacy_rows(tmp_path, monkeypatch) 
         assert count == 1
 
     engine.dispose()
+
+
+def test_atomic_mark_email_sending_prevents_concurrent_duplicate_send(test_session_factory) -> None:
+    from backend.app.services.email_service import EmailDeliveryError
+    from backend.app.services.lead_service import mark_email_sending
+
+    with test_session_factory() as db:
+        lead = Lead(
+            customer_name="Concurrent User",
+            email="conc@example.com",
+            company_name="Concurrent Co",
+            service_required=ServiceCategory.WEB_DEVELOPMENT.value,
+            enquiry_description="Test concurrent send lock",
+            email_status=EmailStatus.DRAFT.value,
+            duplicate_fingerprint="fp-concurrent-lock",
+        )
+        db.add(lead)
+        db.commit()
+        db.refresh(lead)
+
+        # First transition succeeds
+        mark_email_sending(db, lead)
+        assert lead.email_status == EmailStatus.SENDING.value
+
+        # Second concurrent transition fails atomically
+        with pytest.raises(EmailDeliveryError, match="Concurrent or duplicate"):
+            mark_email_sending(db, lead)

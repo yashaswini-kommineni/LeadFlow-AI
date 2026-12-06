@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -261,13 +261,32 @@ def mark_email_draft(
 
 
 def mark_email_sending(db: Session, lead: Lead) -> Lead:
-    """Transition email_status to SENDING before an external SMTP call."""
+    """Atomically transition email_status to SENDING only if not already SENDING or SENT."""
+    from backend.app.services.email_service import EmailDeliveryError
+
     try:
-        lead.email_status = EmailStatus.SENDING.value
+        result = db.execute(
+            update(Lead)
+            .where(
+                Lead.id == lead.id,
+                Lead.email_status.notin_([EmailStatus.SENT.value, EmailStatus.SENDING.value]),
+            )
+            .values(
+                email_status=EmailStatus.SENDING.value,
+                updated_at=datetime.now(timezone.utc),
+            )
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise EmailDeliveryError(
+                "Concurrent or duplicate email send prevented; lead is already SENDING or SENT."
+            )
         db.commit()
         db.refresh(lead)
         logger.info("lead_id=%s stage=email_delivery event=smtp_attempt_started", lead.id)
         return lead
+    except EmailDeliveryError:
+        raise
     except SQLAlchemyError as exc:
         db.rollback()
         logger.error("lead_id=%s stage=email_delivery event=database_failure_before_smtp", lead.id)

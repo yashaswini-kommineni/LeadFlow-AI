@@ -77,7 +77,7 @@ export function ContactPage() {
         </div>
       </div>
 
-      {error && <div className="alert alert-error">{error}</div>}
+      {error && <div className="alert alert-error" role="alert">{error}</div>}
       {ack && (
         <div className="alert alert-success" style={{ display: "flex", alignItems: "flex-start", gap: "0.6rem" }}>
           <CheckCircle2 size={20} style={{ flexShrink: 0, marginTop: "2px" }} />
