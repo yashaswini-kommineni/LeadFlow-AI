@@ -174,7 +174,8 @@ def test_admin_stats_reflect_all_database_records(test_session_factory) -> None:
         assert stats["total_leads"] == 3
         assert stats["priority_counts"]["High"] == 3
         assert stats["email_status_counts"]["DRAFT"] == 3
-        assert stats["follow_ups_due"] == 3
+        assert stats["follow_ups_due"] == 0
+        assert stats["follow_ups_upcoming"] == 3
         assert stats["smtp_configured"] is False
     app.dependency_overrides.clear()
 

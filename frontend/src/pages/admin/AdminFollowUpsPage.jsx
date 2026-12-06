@@ -63,12 +63,15 @@ export function AdminFollowUpsPage() {
                 <th>Customer</th>
                 <th>Priority</th>
                 <th>Email Status</th>
-                <th>Reminder Due</th>
+                <th>Reminder State</th>
+                <th>Reminder Due (UTC/Local)</th>
                 <th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {leads.map((lead) => (
+              {leads.map((lead) => {
+                const isOverdue = !lead.follow_up_due_at || new Date(lead.follow_up_due_at) <= new Date();
+                return (
                 <tr key={lead.id}>
                   <td>#{lead.id}</td>
                   <td>
@@ -78,9 +81,14 @@ export function AdminFollowUpsPage() {
                   <td><StatusBadge value={lead.priority} /></td>
                   <td><StatusBadge value={lead.email_status} /></td>
                   <td>
+                    <span className={`badge ${isOverdue ? "badge-danger" : "badge-info"}`}>
+                      {isOverdue ? "Overdue" : "Upcoming"}
+                    </span>
+                  </td>
+                  <td>
                     {lead.follow_up_due_at
                       ? new Date(lead.follow_up_due_at).toLocaleString()
-                      : "Pending"}
+                      : "Due immediately"}
                   </td>
                   <td>
                     <button className="btn btn-success" onClick={() => handleResolve(lead.id)}>
@@ -88,7 +96,8 @@ export function AdminFollowUpsPage() {
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

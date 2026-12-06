@@ -290,6 +290,14 @@ def admin_retry_lead(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Lead with ID {lead_id} was not found.",
             )
+        if lead.email_status == EmailStatus.SENDING.value:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Lead email is in uncertain SENDING state; manual reconciliation "
+                    "is required before retrying."
+                ),
+            )
         updated = retry_lead_processing(
             db=db,
             lead=lead,

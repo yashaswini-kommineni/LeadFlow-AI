@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import EmailMessage
 import smtplib
+import ssl
 
 from backend.app.core.config import Settings, settings as default_settings
 from backend.app.core.constants import LeadCategory, LeadPriority, ProcessingStatus
@@ -24,10 +25,16 @@ _PLACEHOLDER_VALUES = {
 class EmailDeliveryError(Exception):
     """Sanitized exception raised when email validation or SMTP delivery fails."""
 
-    def __init__(self, user_message: str, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        user_message: str,
+        retryable: bool = False,
+        uncertain: bool = False,
+    ) -> None:
         super().__init__(user_message)
         self.user_message = user_message
         self.retryable = retryable
+        self.uncertain = uncertain
 
 
 @dataclass(frozen=True)
@@ -216,11 +223,12 @@ def send_email_via_smtp(
     timeout = app_settings.smtp_timeout_seconds
     host = app_settings.smtp_host.strip()
     port = app_settings.smtp_port
+    ssl_context = ssl.create_default_context()
     submitted = False
 
     try:
         if app_settings.smtp_use_ssl:
-            with smtplib.SMTP_SSL(host, port, timeout=timeout) as server:
+            with smtplib.SMTP_SSL(host, port, timeout=timeout, context=ssl_context) as server:
                 server.login(app_settings.smtp_username.strip(), app_settings.smtp_password)
                 submitted = True
                 server.send_message(msg)
@@ -228,7 +236,7 @@ def send_email_via_smtp(
             with smtplib.SMTP(host, port, timeout=timeout) as server:
                 server.ehlo()
                 if app_settings.smtp_use_tls:
-                    server.starttls()
+                    server.starttls(context=ssl_context)
                     server.ehlo()
                 server.login(app_settings.smtp_username.strip(), app_settings.smtp_password)
                 submitted = True
@@ -242,6 +250,20 @@ def send_email_via_smtp(
     except smtplib.SMTPConnectError as exc:
         logger.warning("stage=smtp event=connect_failed_pre_submit")
         raise EmailDeliveryError("SMTP delivery failed: unable to connect to SMTP server.", retryable=True) from exc
+    except smtplib.SMTPServerDisconnected as exc:
+        if submitted:
+            logger.error("stage=smtp event=server_disconnected_post_submit outcome=uncertain")
+            raise EmailDeliveryError(
+                "SMTP delivery failed: server disconnected after submission; delivery outcome is uncertain.",
+                retryable=False,
+                uncertain=True,
+            ) from exc
+        logger.warning("stage=smtp event=server_disconnected_pre_submit")
+        raise EmailDeliveryError(
+            "SMTP delivery failed: server disconnected before message submission.",
+            retryable=True,
+            uncertain=False,
+        ) from exc
     except smtplib.SMTPException as exc:
         logger.warning("stage=smtp event=server_error type=%s submitted=%s", type(exc).__name__, submitted)
         raise EmailDeliveryError("SMTP delivery failed: server rejected the message.", retryable=False) from exc
@@ -251,6 +273,7 @@ def send_email_via_smtp(
             raise EmailDeliveryError(
                 "SMTP delivery failed: connection timed out after submission; delivery outcome is uncertain.",
                 retryable=False,
+                uncertain=True,
             ) from exc
         logger.warning("stage=smtp event=timeout_pre_submit")
         raise EmailDeliveryError("SMTP delivery failed: connection timed out.", retryable=True) from exc
@@ -260,6 +283,7 @@ def send_email_via_smtp(
             raise EmailDeliveryError(
                 "SMTP delivery failed: network interrupted after submission; delivery outcome is uncertain.",
                 retryable=False,
+                uncertain=True,
             ) from exc
         logger.warning("stage=smtp event=network_error_pre_submit")
         raise EmailDeliveryError("SMTP delivery failed: network connection error.", retryable=True) from exc

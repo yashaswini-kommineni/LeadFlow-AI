@@ -33,14 +33,56 @@ def scan_files(paths: list[Path]) -> list[tuple[str, str]]:
     return findings
 
 
+_EXCLUDED_DIRS = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "dist",
+    "__pycache__",
+    ".pytest_cache",
+    "logs",
+}
+_EXCLUDED_FILES = {".env", "Junior_AI_Automation_Assignment.pdf"}
+_EXCLUDED_SUFFIXES = {".db", ".db-shm", ".db-wal", ".pdf", ".png", ".jpg", ".jpeg", ".pyc"}
+
+
+def _walk_workspace_files(root: Path = Path(".")) -> list[Path]:
+    """Safely collect non-ignored workspace files when Git metadata is unavailable."""
+    collected: list[Path] = []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in _EXCLUDED_DIRS for part in path.parts):
+            continue
+        if path.name in _EXCLUDED_FILES or path.suffix.lower() in _EXCLUDED_SUFFIXES:
+            continue
+        collected.append(path)
+    return collected
+
+
 def main() -> int:
-    """Scan all Git-tracked files and .env.example."""
+    """Scan all Git-tracked files (or workspace files if Git is unavailable) and .env.example."""
+    git_available = True
     try:
-        tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
-    except subprocess.CalledProcessError:
+        tracked = subprocess.check_output(
+            ["git", "ls-files"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).splitlines()
+    except (subprocess.CalledProcessError, FileNotFoundError, OSError):
+        git_available = False
         tracked = []
 
-    candidate_paths = sorted({Path(p) for p in tracked} | {Path(".env.example")})
+    if git_available and tracked:
+        candidate_paths = sorted({Path(p) for p in tracked} | {Path(".env.example")})
+    else:
+        print("Notice: Git metadata unavailable; falling back to direct workspace file scan.")
+        candidate_paths = sorted(set(_walk_workspace_files()) | {Path(".env.example")})
+
+    if not candidate_paths:
+        print("SECURITY CHECK FAILED: No project files found to scan.")
+        return 1
+
     findings = scan_files(candidate_paths)
     if findings:
         print("SECURITY CHECK FAILED: Potential secret pattern(s) detected:")

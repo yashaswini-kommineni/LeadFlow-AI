@@ -27,6 +27,7 @@ from backend.app.services.lead_service import (
     mark_email_failed,
     mark_email_sending,
     mark_email_sent,
+    mark_email_uncertain,
     mark_lead_analyzing,
     mark_lead_manual_review,
     record_human_approval_draft,
@@ -113,9 +114,9 @@ def process_lead_submission(
         )
         return lead
 
-    # SMTP mode: mark SENDING before network call; allow at most 1 pre-submit retry
-    lead = mark_email_sending(db, lead)
+    # SMTP mode: atomically claim SENDING before each attempt; allow at most 1 pre-submit retry
     for attempt in range(1, EMAIL_PRE_SUBMIT_MAX_ATTEMPTS + 1):
+        lead = mark_email_sending(db, lead)
         try:
             email_sender(lead.email, generated.subject, generated.body)
             lead = mark_email_sent(db, lead)
@@ -127,6 +128,20 @@ def process_lead_submission(
             )
             return lead
         except EmailDeliveryError as exc:
+            if exc.uncertain:
+                lead = mark_email_uncertain(
+                    db,
+                    lead,
+                    exc.user_message,
+                    follow_up_after_hours=app_settings.follow_up_after_hours,
+                )
+                logger.error(
+                    "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s outcome=UNCERTAIN",
+                    lead.id,
+                    lead.processing_status,
+                    lead.email_status,
+                )
+                return lead
             lead = mark_email_failed(
                 db,
                 lead,
@@ -205,6 +220,13 @@ def approve_lead_email(
     try:
         email_sender(lead.email, clean_subject, raw_body)
     except EmailDeliveryError as exc:
+        if exc.uncertain:
+            return mark_email_uncertain(
+                db,
+                lead,
+                exc.user_message,
+                follow_up_after_hours=app_settings.follow_up_after_hours,
+            )
         return mark_email_failed(
             db,
             lead,
@@ -280,6 +302,13 @@ def retry_lead_processing(
         try:
             email_sender(lead.email, lead.email_subject, lead.email_body)
         except EmailDeliveryError as exc:
+            if exc.uncertain:
+                return mark_email_uncertain(
+                    db,
+                    lead,
+                    exc.user_message,
+                    follow_up_after_hours=app_settings.follow_up_after_hours,
+                )
             return mark_email_failed(
                 db,
                 lead,

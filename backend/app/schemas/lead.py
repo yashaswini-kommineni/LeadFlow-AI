@@ -131,6 +131,7 @@ class AdminStatsResponse(BaseModel):
     processing_status_counts: dict[str, int]
     service_counts: dict[str, int]
     follow_ups_due: int
+    follow_ups_upcoming: int = 0
     smtp_configured: bool
     email_mode: str
     recent_leads: list[LeadResponse]

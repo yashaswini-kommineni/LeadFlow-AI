@@ -76,7 +76,13 @@ export function AdminOverviewPage() {
             <div className="card"><div className="kpi-label">SMTP Accepted</div><div className="kpi-value">{stats.email_status_counts.SENT || 0}</div></div>
             <div className="card"><div className="kpi-label">Failed Emails</div><div className="kpi-value">{stats.email_status_counts.FAILED || 0}</div></div>
             <div className="card"><div className="kpi-label">Manual Review</div><div className="kpi-value">{stats.processing_status_counts.MANUAL_REVIEW || 0}</div></div>
-            <div className="card"><div className="kpi-label">Follow-Ups Due</div><div className="kpi-value">{stats.follow_ups_due}</div></div>
+            <div className="card">
+              <div className="kpi-label">Follow-Ups Due</div>
+              <div className="kpi-value">{stats.follow_ups_due}</div>
+              <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>
+                {stats.follow_ups_upcoming || 0} upcoming
+              </div>
+            </div>
           </div>
 
           <div className="charts-grid">

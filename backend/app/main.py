@@ -67,9 +67,17 @@ async def validation_exception_handler(
         request.url.path,
         fields,
     )
+    sanitized_errors = [
+        {
+            "type": err.get("type"),
+            "loc": err.get("loc"),
+            "msg": err.get("msg"),
+        }
+        for err in exc.errors()
+    ]
     return JSONResponse(
         status_code=422,
-        content={"detail": jsonable_encoder(exc.errors())},
+        content={"detail": jsonable_encoder(sanitized_errors)},
     )
 
 

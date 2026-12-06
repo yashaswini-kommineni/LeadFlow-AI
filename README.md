@@ -173,7 +173,7 @@ Defined in [docs/AI_CLASSIFICATION_POLICY.md](docs/AI_CLASSIFICATION_POLICY.md):
 ## 11. Testing & Build Verification
 
 ```powershell
-# Run all 94 automated backend tests (isolated temporary SQLite DBs, mocked external calls)
+# Run all 101 automated backend tests (isolated temporary SQLite DBs, mocked external calls)
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Build React + Vite frontend
@@ -185,7 +185,7 @@ cd ..
 .\.venv\Scripts\python.exe scripts/check_secrets.py
 ```
 
-- **Backend Pytest:** `94 passed` (`0` failed, `0` skipped, `0` warnings).
+- **Backend Pytest:** `101 passed` (`0` failed, `0` skipped, `0` warnings).
 - **Frontend Build:** `vite v6.4.6` built `dist/` (`1655 modules transformed`).
 - **Secret Check:** `0 secret patterns found` across `81` scanned files.
 

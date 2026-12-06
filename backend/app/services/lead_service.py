@@ -356,6 +356,39 @@ def mark_email_failed(
         ) from exc
 
 
+def mark_email_uncertain(
+    db: Session,
+    lead: Lead,
+    error_message: str,
+    follow_up_after_hours: int = 24,
+) -> Lead:
+    """Preserve SENDING status for uncertain post-submit SMTP outcomes and record UNCERTAIN attempt."""
+    try:
+        lead.email_status = EmailStatus.SENDING.value
+        lead.email_error = error_message
+        lead.follow_up_needed = True
+        lead.follow_up_due_at = datetime.now(timezone.utc) + timedelta(hours=follow_up_after_hours)
+        lead.follow_up_resolved_at = None
+        db.add(
+            EmailAttempt(
+                lead_id=lead.id,
+                delivery_mode="smtp",
+                outcome="UNCERTAIN",
+                error_message=error_message,
+            )
+        )
+        db.commit()
+        db.refresh(lead)
+        logger.error("lead_id=%s stage=email_delivery event=smtp_attempt_result outcome=UNCERTAIN", lead.id)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("lead_id=%s stage=email_delivery event=database_failure_recording_uncertain", lead.id)
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but recording the uncertain email attempt failed."
+        ) from exc
+
+
 def record_human_approval_draft(
     db: Session,
     lead: Lead,
@@ -363,19 +396,32 @@ def record_human_approval_draft(
     body: str,
     approve: bool = True,
 ) -> Lead:
-    """Persist human-reviewed email edits and set or invalidate approval."""
+    """Atomically persist human-reviewed email edits and set/invalidate approval unless SENDING/SENT."""
+    from backend.app.services.email_service import EmailDeliveryError
+
     try:
-        lead.email_subject = subject
-        lead.email_body = body
-        lead.email_error = None
-        if approve:
-            lead.email_approved = True
-            lead.email_approved_at = datetime.now(timezone.utc)
-            outcome = "APPROVED"
-        else:
-            lead.email_approved = False
-            lead.email_approved_at = None
-            outcome = "EDITED"
+        now = datetime.now(timezone.utc)
+        outcome = "APPROVED" if approve else "EDITED"
+        result = db.execute(
+            update(Lead)
+            .where(
+                Lead.id == lead.id,
+                Lead.email_status.notin_([EmailStatus.SENT.value, EmailStatus.SENDING.value]),
+            )
+            .values(
+                email_subject=subject,
+                email_body=body,
+                email_error=None,
+                email_approved=approve,
+                email_approved_at=now if approve else None,
+                updated_at=now,
+            )
+        )
+        if result.rowcount != 1:
+            db.rollback()
+            raise EmailDeliveryError(
+                "Cannot modify or approve email while status is SENDING or SENT."
+            )
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -388,6 +434,8 @@ def record_human_approval_draft(
         db.refresh(lead)
         logger.info("lead_id=%s stage=human_approval event=%s", lead.id, outcome.lower())
         return lead
+    except EmailDeliveryError:
+        raise
     except SQLAlchemyError as exc:
         db.rollback()
         logger.error("lead_id=%s stage=human_approval event=database_failure", lead.id)
@@ -552,16 +600,35 @@ def get_admin_stats(db: Session, smtp_configured: bool, email_mode: str) -> dict
         ).all()
         service_counts = {svc: cnt for svc, cnt in svc_rows if svc}
 
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        non_spam_filter = or_(
+            Lead.lead_category.is_(None),
+            Lead.lead_category != "Spam or Irrelevant",
+        )
         follow_ups_due = (
             db.scalar(
                 select(func.count())
                 .select_from(Lead)
                 .where(
                     Lead.follow_up_needed.is_(True),
+                    non_spam_filter,
                     or_(
-                        Lead.lead_category.is_(None),
-                        Lead.lead_category != "Spam or Irrelevant",
+                        Lead.follow_up_due_at.is_(None),
+                        Lead.follow_up_due_at <= now_utc,
                     ),
+                )
+            )
+            or 0
+        )
+        follow_ups_upcoming = (
+            db.scalar(
+                select(func.count())
+                .select_from(Lead)
+                .where(
+                    Lead.follow_up_needed.is_(True),
+                    non_spam_filter,
+                    Lead.follow_up_due_at.is_not(None),
+                    Lead.follow_up_due_at > now_utc,
                 )
             )
             or 0
@@ -578,6 +645,7 @@ def get_admin_stats(db: Session, smtp_configured: bool, email_mode: str) -> dict
             "processing_status_counts": processing_status_counts,
             "service_counts": service_counts,
             "follow_ups_due": follow_ups_due,
+            "follow_ups_upcoming": follow_ups_upcoming,
             "smtp_configured": smtp_configured,
             "email_mode": email_mode,
             "recent_leads": recent_leads,

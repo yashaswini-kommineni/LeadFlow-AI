@@ -31,7 +31,7 @@ Items requiring external actions by the candidate (GitHub push, screenshot captu
 - [x] `Junior_AI_Automation_Assignment.pdf`, `.venv/`, `*.db`, `logs/`, `frontend/node_modules/`, and `frontend/dist/` are excluded via `.gitignore`.
 
 ## Final Checks
-- [x] Automated backend test suite passes (`.\.venv\Scripts\python.exe -m pytest -q` — 94 passed).
+- [x] Automated backend test suite passes (`.\.venv\Scripts\python.exe -m pytest -q` — 101 passed).
 - [x] Frontend production build succeeds (`npm run build` in `frontend/`).
 - [x] Live Gemini analysis (`10` enquiries) and end-to-end draft email generation (`3` enquiries) verified and documented (`docs/AI_TEST_EVIDENCE.md`, `docs/WORKFLOW_TEST_EVIDENCE.md`).
 - [x] Honest disclosure of unverified live SMTP delivery included in `README.md` and handover docs.
