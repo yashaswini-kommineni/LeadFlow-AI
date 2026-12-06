@@ -79,11 +79,26 @@ class LeadResponse(BaseModel):
     summary: str | None = None
     processing_status: str
     email_status: str
+    email_subject: str | None = None
+    email_body: str | None = None
     processing_error: str | None = None
     email_error: str | None = None
     retry_count: int
     created_at: datetime
     updated_at: datetime
+
+
+class EmailAttemptResponse(BaseModel):
+    """Read-only API schema for an email delivery or draft attempt."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    lead_id: int
+    attempted_at: datetime
+    delivery_mode: str
+    outcome: str
+    error_message: str | None = None
 
 
 class LeadListResponse(BaseModel):

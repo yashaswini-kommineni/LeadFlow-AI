@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.core.constants import EmailStatus, ProcessingStatus
 from backend.app.core.database import Base
@@ -78,4 +78,11 @@ class Lead(Base):
         nullable=False,
         default=_utc_now,
         onupdate=_utc_now,
+    )
+
+    email_attempts = relationship(
+        "EmailAttempt",
+        back_populates="lead",
+        cascade="all, delete-orphan",
+        order_by="EmailAttempt.id",
     )

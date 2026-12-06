@@ -1,4 +1,4 @@
-"""Service layer for lead persistence, duplicate detection, AI status updates, and retrieval."""
+"""Service layer for lead persistence, duplicate detection, status updates, and retrieval."""
 
 import hashlib
 import json
@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.constants import EmailStatus, ProcessingStatus
+from backend.app.models.email_attempt import EmailAttempt
 from backend.app.models.lead import Lead
 from backend.app.schemas.ai import AIAnalysis
 from backend.app.schemas.lead import LeadCreate
@@ -44,11 +45,7 @@ def generate_duplicate_fingerprint(
     service_required: str,
     enquiry_description: str,
 ) -> str:
-    """Compute a deterministic SHA-256 hex digest from normalized lead fields.
-
-    Uses JSON array serialization so field boundaries remain unambiguous even if
-    individual fields contain delimiters such as '|' or ','.
-    """
+    """Compute a deterministic SHA-256 hex digest from normalized lead fields."""
     normalized_parts = [
         normalize_text(email),
         normalize_text(customer_name),
@@ -179,6 +176,105 @@ def mark_lead_manual_review(db: Session, lead: Lead, error_message: str) -> Lead
         ) from exc
 
 
+def save_generated_email(db: Session, lead: Lead, subject: str, body: str) -> Lead:
+    """Persist generated email subject and body before draft/SMTP delivery."""
+    try:
+        lead.email_subject = subject
+        lead.email_body = body
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but storing the generated email failed."
+        ) from exc
+
+
+def mark_email_draft(db: Session, lead: Lead, note: str | None = None) -> Lead:
+    """Mark lead email_status as DRAFT and record a traceable draft attempt."""
+    try:
+        lead.email_status = EmailStatus.DRAFT.value
+        lead.email_error = note
+        db.add(
+            EmailAttempt(
+                lead_id=lead.id,
+                delivery_mode="draft",
+                outcome=EmailStatus.DRAFT.value,
+                error_message=note,
+            )
+        )
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but recording the email draft failed."
+        ) from exc
+
+
+def mark_email_sending(db: Session, lead: Lead) -> Lead:
+    """Transition email_status to SENDING before an external SMTP call."""
+    try:
+        lead.email_status = EmailStatus.SENDING.value
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but updating email status to SENDING failed before SMTP delivery."
+        ) from exc
+
+
+def mark_email_sent(db: Session, lead: Lead) -> Lead:
+    """Mark email_status as SENT and record the successful SMTP attempt."""
+    try:
+        lead.email_status = EmailStatus.SENT.value
+        lead.email_error = None
+        db.add(
+            EmailAttempt(
+                lead_id=lead.id,
+                delivery_mode="smtp",
+                outcome=EmailStatus.SENT.value,
+                error_message=None,
+            )
+        )
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved and SMTP accepted the email, but recording the final SENT status failed. "
+            "Delivery outcome is uncertain; please reconcile manually before retrying."
+        ) from exc
+
+
+def mark_email_failed(db: Session, lead: Lead, error_message: str) -> Lead:
+    """Mark email_status as FAILED and record the sanitized attempt error."""
+    try:
+        lead.email_status = EmailStatus.FAILED.value
+        lead.email_error = error_message
+        db.add(
+            EmailAttempt(
+                lead_id=lead.id,
+                delivery_mode="smtp",
+                outcome=EmailStatus.FAILED.value,
+                error_message=error_message,
+            )
+        )
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but recording the failed email attempt failed."
+        ) from exc
+
+
 def get_leads(db: Session, limit: int = 20, offset: int = 0) -> tuple[list[Lead], int]:
     """Return a paginated list of leads ordered newest-first, plus total count."""
     try:
@@ -202,4 +298,20 @@ def get_lead_by_id(db: Session, lead_id: int) -> Lead | None:
     except SQLAlchemyError as exc:
         raise DatabaseOperationError(
             "Unable to retrieve lead due to a database error. Please retry."
+        ) from exc
+
+
+def get_email_attempts_for_lead(db: Session, lead_id: int) -> list[EmailAttempt]:
+    """Return all recorded email attempts for a given lead ordered chronologically."""
+    try:
+        return list(
+            db.scalars(
+                select(EmailAttempt)
+                .where(EmailAttempt.lead_id == lead_id)
+                .order_by(EmailAttempt.id.asc())
+            ).all()
+        )
+    except SQLAlchemyError as exc:
+        raise DatabaseOperationError(
+            "Unable to retrieve email attempt history due to a database error. Please retry."
         ) from exc

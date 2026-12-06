@@ -49,5 +49,6 @@ class EmailStatus(str, Enum):
 
     PENDING = "PENDING"
     DRAFT = "DRAFT"
+    SENDING = "SENDING"
     SENT = "SENT"
     FAILED = "FAILED"

@@ -17,6 +17,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.app.api.leads import get_app_settings
 from backend.app.core.config import Settings
 from backend.app.core.constants import (
     EmailStatus,
@@ -67,6 +68,7 @@ def _make_client(test_session_factory, analyzer_fn) -> TestClient:
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: analyzer_fn
+    app.dependency_overrides[get_app_settings] = lambda: Settings(email_mode="draft")
     return TestClient(app)
 
 
@@ -112,7 +114,7 @@ def test_successful_ai_analysis_persisted_and_retrievable(test_session_factory) 
         assert resp.status_code == 201
         body = resp.json()
         assert body["processing_status"] == ProcessingStatus.ANALYZED.value
-        assert body["email_status"] == EmailStatus.PENDING.value
+        assert body["email_status"] == EmailStatus.DRAFT.value
         assert body["requested_service"] == "Data and AI Solutions"
         assert body["lead_category"] == "New Project"
         assert body["priority"] == "High"
@@ -308,7 +310,7 @@ def test_ai_failure_preserves_original_lead_and_sets_manual_review(test_session_
         body = resp.json()
         assert body["enquiry_description"] == exact_text
         assert body["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
-        assert body["email_status"] == EmailStatus.PENDING.value
+        assert body["email_status"] == EmailStatus.DRAFT.value
         assert body["processing_error"] == "AI analysis failed: provider rate limit exceeded."
         assert body["requested_service"] is None
         assert body["priority"] is None
@@ -347,17 +349,11 @@ def test_db_update_failure_after_ai_preserves_original_lead(test_session_factory
     def stub_analyzer(_c: str, _s: str, _e: str) -> AIAnalysis:
         return _valid_ai_analysis()
 
-    with patch(
-        "backend.app.api.leads.save_lead_analysis",
-        side_effect=AIAnalysisError("unused") if False else None,
-    ):
-        pass
-
     from backend.app.services.lead_service import DatabaseOperationError
 
     with _make_client(test_session_factory, stub_analyzer) as client:
         with patch(
-            "backend.app.api.leads.save_lead_analysis",
+            "backend.app.services.workflow_service.save_lead_analysis",
             side_effect=DatabaseOperationError("Lead 1 was saved, but persisting AI analysis failed."),
         ):
             resp = client.post("/api/leads", json=_sample_payload())

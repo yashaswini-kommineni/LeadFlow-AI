@@ -1,8 +1,8 @@
 # System Architecture — LeadFlow AI
 
-> **Implementation Status Notice (Updated in Phase 3):**
-> - **IMPLEMENTED (Phases 1–3):** FastAPI app & lifespan DB init (`main.py`), configuration & enums (`core/config.py`, `core/constants.py`), SQLite + SQLAlchemy session management (`core/database.py`), `Lead` ORM model (`models/lead.py`), Pydantic input & AI schemas (`schemas/lead.py`, `schemas/ai.py`), version-controlled prompt (`prompts/lead_analysis.txt`), Gemini AI service (`services/ai_service.py`), SHA-256 duplicate detection & lead CRUD (`services/lead_service.py`), and `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}` (`api/leads.py`).
-> - **PROPOSED (Phases 4–6):** Personalised email generation, SMTP/draft email delivery, full 8-stage workflow completion, retry/approval endpoints, and React + Vite frontend.
+> **Implementation Status Notice (Updated in Phase 4):**
+> - **IMPLEMENTED (Phases 1–4):** FastAPI app & lifespan DB init (`main.py`), configuration & enums (`core/config.py`, `core/constants.py`), SQLite + SQLAlchemy (`core/database.py`), `Lead` & `EmailAttempt` ORM models (`models/lead.py`, `models/email_attempt.py`), Pydantic schemas (`schemas/lead.py`, `schemas/ai.py`), prompt (`prompts/lead_analysis.txt`), Gemini AI service (`services/ai_service.py`), email generation & SMTP service (`services/email_service.py`), workflow orchestrator (`services/workflow_service.py`), lead CRUD (`services/lead_service.py`), and `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}`, `GET /api/leads/{lead_id}/email-attempts` (`api/leads.py`).
+> - **PROPOSED (Phases 5–6):** Controlled retry endpoint, human approval endpoint, follow-up reminders, and React + Vite frontend.
 
 ---
 

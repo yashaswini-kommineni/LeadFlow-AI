@@ -18,6 +18,25 @@ def _parse_positive_float(raw_value: str, default: float) -> float:
         return default
 
 
+def _parse_positive_int(raw_value: str, default: int) -> int:
+    """Parse a positive integer from environment text, falling back safely."""
+    try:
+        parsed = int(raw_value)
+        return parsed if parsed > 0 else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_bool(raw_value: str, default: bool) -> bool:
+    """Parse a boolean flag from environment text."""
+    normalized = raw_value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 @dataclass(frozen=True)
 class Settings:
     """Application settings loaded from environment variables with safe defaults."""
@@ -25,6 +44,8 @@ class Settings:
     app_name: str = os.getenv("APP_NAME", "LeadFlow AI")
     app_env: str = os.getenv("APP_ENV", "development")
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./leadflow.db")
+    company_name: str = os.getenv("COMPANY_NAME", "NovaTech Services")
+    company_email: str = os.getenv("COMPANY_EMAIL", "sales@novatech.example.com")
 
     # AI / Gemini Configuration
     ai_provider: str = os.getenv("AI_PROVIDER", "gemini")
@@ -33,6 +54,19 @@ class Settings:
     gemini_timeout_seconds: float = _parse_positive_float(
         os.getenv("GEMINI_TIMEOUT_SECONDS", "20"),
         default=20.0,
+    )
+
+    # Email / SMTP Configuration
+    email_mode: str = os.getenv("EMAIL_MODE", "draft")
+    smtp_host: str = os.getenv("SMTP_HOST", "")
+    smtp_port: int = _parse_positive_int(os.getenv("SMTP_PORT", "587"), default=587)
+    smtp_username: str = os.getenv("SMTP_USERNAME", "")
+    smtp_password: str = os.getenv("SMTP_PASSWORD", "")
+    smtp_use_tls: bool = _parse_bool(os.getenv("SMTP_USE_TLS", "true"), default=True)
+    smtp_use_ssl: bool = _parse_bool(os.getenv("SMTP_USE_SSL", "false"), default=False)
+    smtp_timeout_seconds: float = _parse_positive_float(
+        os.getenv("SMTP_TIMEOUT_SECONDS", "15"),
+        default=15.0,
     )
 
 

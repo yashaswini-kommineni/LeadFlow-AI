@@ -18,7 +18,7 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 | M1-R3 | Module 1 | Validate all incoming data before further processing (required fields, email format, length limits). | Pydantic field validators (`EmailStr`, min/max lengths, non-empty stripped strings, `ServiceCategory` enum). | PDF p.3; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` (8 validation cases) |
 | M1-R4 | Module 1 | Return clear, meaningful responses for successful and failed submissions. | `201` (`LeadResponse`), `422` (field errors), `409` (duplicate), `503` (DB failure). | PDF p.3; `backend/app/api/leads.py` | IMPLEMENTED | `tests/test_leads.py` + live check |
 | M1-R5 | Module 1 | Receive and process submitted data using Python or Node.js. | Python 3.14 + FastAPI + SQLAlchemy backend. | PDF p.3; `backend/app/main.py` | IMPLEMENTED | `tests/test_health.py`, `tests/test_leads.py` |
-| M1-AC1 | Module 1 | Valid submission is accepted and passed into the workflow. | `POST /api/leads` persists valid lead with `PENDING` status; AI/email workflow stages pending Phases 3–4. | PDF p.3; `backend/app/api/leads.py` | IN_PROGRESS (Persisted; AI/email pending) | `tests/test_leads.py` |
+| M1-AC1 | Module 1 | Valid submission is accepted and passed into the workflow. | `POST /api/leads` triggers the complete end-to-end `workflow_service.process_lead_submission()`. | PDF p.3; `backend/app/services/workflow_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
 | M1-AC2 | Module 1 | Invalid submission is rejected with descriptive message and not processed further. | FastAPI/Pydantic rejects (`422`) before DB, AI, or email calls. | PDF p.3; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` (0 DB rows verified) |
 | M1-AC3 | Module 1 | Endpoint behaviour (inputs, outputs, status codes) is documented. | Swagger `/docs` + `README.md` + `docs/ARCHITECTURE.md`. | PDF p.3 | IMPLEMENTED (Health + Lead endpoints) | `tests/test_health.py` + `/docs` |
 
@@ -46,15 +46,15 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 
 | Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| M3-R1 | Module 3 | Integrate an email service or SMTP. | Python `smtplib` + `email.message.EmailMessage` with configurable `EMAIL_MODE` (`smtp` or `draft`). | PDF p.4; `backend/app/services/` | PENDING | — |
-| M3-R2 | Module 3 | Personalised acknowledgement email including customer name and enquiry reference. | Email template populated with customer name, company, service, and summary/requirements. | PDF p.4 | PENDING | — |
-| M3-R3 | Module 3 | Suitable response based on nature of enquiry (acknowledging requirement + next steps). | Context-aware response body tailored to category/requirements. | PDF p.4 | PENDING | — |
-| M3-R4 | Module 3 | Send automatically or generate ready-to-review draft; state approach clearly. | Configurable `EMAIL_MODE` (`draft` default for safe local testing, `smtp` for live delivery), documented in README. | PDF p.4 | PENDING | — |
-| M3-R5 | Module 3 | Handle email failures properly and record outcome of every delivery attempt. | Catch `smtplib.SMTPException`/network errors; update `email_status` and `error_message` in DB. | PDF p.4 | PENDING | — |
-| M3-R6 | Module 3 | Email content must not make unguaranteed commitments (exact prices, delivery dates). | Prompt/template guardrails prohibiting binding quotes or fixed delivery promises. | PDF p.5 | PENDING | — |
-| M3-AC1 | Module 3 | Emails are personalised and relevant to the enquiry, not generic. | Verified across varied test enquiries. | PDF p.5 | PENDING | — |
-| M3-AC2 | Module 3 | Failed delivery does not crash workflow or cause lead loss. | Lead & AI analysis remain saved; API returns controlled response. | PDF p.5 | PENDING | — |
-| M3-AC3 | Module 3 | Outcome of each email attempt is visible in stored lead record. | `email_status`, `email_error`, `retry_count` persisted in SQLite. | PDF p.5 | PENDING | — |
+| M3-R1 | Module 3 | Integrate an email service or SMTP. | Python `smtplib` + `EmailMessage` with configurable `EMAIL_MODE` (`draft` or `smtp`). | PDF p.4; `backend/app/services/email_service.py` | IMPLEMENTED (Mock-verified SMTP; live draft verified) | `tests/test_email_workflow.py` |
+| M3-R2 | Module 3 | Personalised acknowledgement email including customer name and enquiry reference. | Plain-text template populated with customer name, company, service, and summary/excerpt. | PDF p.4; `backend/app/services/email_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
+| M3-R3 | Module 3 | Suitable response based on nature of enquiry (acknowledging requirement + next steps). | Category-specific next steps + bulleted `primary_requirements` acknowledgement. | PDF p.4; `backend/app/services/email_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` |
+| M3-R4 | Module 3 | Send automatically or generate ready-to-review draft; state approach clearly. | Configurable `EMAIL_MODE` (`draft` default, `smtp` supported), documented in `README.md` and `docs/EMAIL_INTEGRATION.md`. | PDF p.4; `docs/EMAIL_INTEGRATION.md` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
+| M3-R5 | Module 3 | Handle email failures properly and record outcome of every delivery attempt. | Catch `smtplib.SMTPException`/timeout/network errors; update `email_status` and insert `EmailAttempt`. | PDF p.4; `backend/app/models/email_attempt.py` | IMPLEMENTED | `tests/test_email_workflow.py` |
+| M3-R6 | Module 3 | Email content must not make unguaranteed commitments (exact prices, delivery dates). | Deterministic templates prohibit prices/dates and add explicit disclaimer. | PDF p.5; `backend/app/services/email_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` + `docs/WORKFLOW_TEST_EVIDENCE.md` |
+| M3-AC1 | Module 3 | Emails are personalised and relevant to the enquiry, not generic. | Verified across all 6 lead categories and 3 live enquiries. | PDF p.5 | IMPLEMENTED | `tests/test_email_workflow.py` + `docs/WORKFLOW_TEST_EVIDENCE.md` |
+| M3-AC2 | Module 3 | Failed delivery does not crash the workflow or cause lead loss. | Lead & AI analysis remain saved; `email_status=FAILED` recorded. | PDF p.5 | IMPLEMENTED | `tests/test_email_workflow.py` |
+| M3-AC3 | Module 3 | Outcome of each email attempt is visible in stored lead record. | `email_status`, `email_error`, and `email_attempts` table persisted in SQLite. | PDF p.5 | IMPLEMENTED | `tests/test_email_workflow.py` |
 
 ---
 
@@ -64,10 +64,10 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | M4-R1 | Module 4 | Use SQLite, MySQL, PostgreSQL, or other suitable database. | SQLite with SQLAlchemy 2.0 ORM (`leadflow.db`). | PDF p.5; `backend/app/core/database.py` | IMPLEMENTED | `tests/test_leads.py` |
 | M4-R2 | Module 4 | Appropriate schema with suitable data types, primary key, and constraints. | `leads` table with integer PK, NOT NULL constraints, indexed email, unique `duplicate_fingerprint`. | PDF p.5; `backend/app/models/lead.py` | IMPLEMENTED | `tests/test_leads.py` |
-| M4-R3 | Module 4 | Store all 10 required fields (Lead ID, Customer name, Email, Company name, Original enquiry, Service category, AI summary, Priority, Timestamp, Email status). | All fields defined on `Lead`; AI fields now populated in Phase 3; `email_status` remains `PENDING` until Phase 4. | PDF p.5; `backend/app/models/lead.py` | IN_PROGRESS (AI populated; email pending Phase 4) | `tests/test_ai_analysis.py` |
-| M4-R4 | Module 4 | Update email status after each delivery attempt. | Explicit DB commit after email send/draft/fail. | PDF p.5 | PENDING | — |
-| M4-R5 | Module 4 | Provide a way to view stored leads (query script, API endpoint, or view). | `GET /api/leads` and `GET /api/leads/{id}` implemented (local dev); React Dashboard in Phase 6. | PDF p.5; `backend/app/api/leads.py` | IMPLEMENTED (API endpoints) | `tests/test_leads.py` + live check |
-| M4-AC1 | Module 4 | Every successfully processed lead is stored with its AI analysis. | Valid leads persisted in Phase 2; AI analysis population pending Phase 3. | PDF p.5 | IN_PROGRESS (Lead persistence done; AI pending) | `tests/test_leads.py` |
+| M4-R3 | Module 4 | Store all 10 required fields (Lead ID, Customer name, Email, Company name, Original enquiry, Service category, AI summary, Priority, Timestamp, Email status). | All 10 required fields + `email_attempts` history populated end-to-end. | PDF p.5; `backend/app/models/lead.py` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
+| M4-R4 | Module 4 | Update email status after each delivery attempt. | Explicit DB commit (`DRAFT`, `SENDING`, `SENT`, `FAILED`) + `EmailAttempt` row. | PDF p.5; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` |
+| M4-R5 | Module 4 | Provide a way to view stored leads (query script, API endpoint, or view). | `GET /api/leads`, `GET /api/leads/{id}`, `GET /api/leads/{id}/email-attempts` (local dev); React Dashboard in Phase 6. | PDF p.5; `backend/app/api/leads.py` | IMPLEMENTED (API endpoints) | `tests/test_email_workflow.py` |
+| M4-AC1 | Module 4 | Every successfully processed lead is stored with its AI analysis. | Verified end-to-end in Pytest and live runs. | PDF p.5 | IMPLEMENTED | `tests/test_email_workflow.py` + `docs/WORKFLOW_TEST_EVIDENCE.md` |
 | M4-AC2 | Module 4 | Schema is documented and design choices explainable. | Documented in `docs/ARCHITECTURE.md`, `README.md`, and `docs/PHASE_2_REPORT.md`. | PDF p.5 | IMPLEMENTED | — |
 | M4-AC3 | Module 4 | Data integrity protected against duplicate records. | SHA-256 `duplicate_fingerprint` + DB unique constraint + `409` handling. | PDF p.5; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_leads.py` (tests 9 & 17) |
 
@@ -77,12 +77,12 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 
 | Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| M5-R1 | Module 5 | Workflow runs end-to-end from a single submission with minimal manual intervention. | Python workflow orchestrator service executing all 8 stages sequentially. | PDF p.6; `backend/app/services/` | PENDING | — |
-| M5-R2 | Module 5 | Outcome of each stage is traceable (status fields or logs). | `processing_status` + `email_status` + structured Python logging. | PDF p.6 | PENDING | — |
-| M5-R3 | Module 5 | Failure at any stage handled deliberately without silent data loss. | Persist-before-AI pattern + explicit exception handling per stage. | PDF p.6 | PENDING | — |
-| M5-R4 | Module 5 | Provide architecture/workflow diagram matching implementation. | Mermaid diagrams in `docs/ARCHITECTURE.md` and `README.md`. | PDF p.6 | IN_PROGRESS (Proposed diagrams in `docs/ARCHITECTURE.md`) | — |
-| M5-AC1 | Module 5 | One submission triggers complete sequence without further action. | End-to-end integration test on `POST /api/leads`. | PDF p.6 | PENDING | — |
-| M5-AC2 | Module 5 | Diagram, README, and actual behaviour are consistent. | Verified during Phase 7/8 audit. | PDF p.6 | PENDING | — |
+| M5-R1 | Module 5 | Workflow runs end-to-end from a single submission with minimal manual intervention. | `workflow_service.process_lead_submission()` executes all 8 stages sequentially. | PDF p.6; `backend/app/services/workflow_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
+| M5-R2 | Module 5 | Outcome of each stage is traceable (status fields or logs). | `processing_status` + `email_status` + `email_attempts` table. | PDF p.6; `backend/app/models/email_attempt.py` | IMPLEMENTED | `tests/test_email_workflow.py` |
+| M5-R3 | Module 5 | Failure at any stage handled deliberately without silent data loss. | Short transactions + `MANUAL_REVIEW` / `FAILED` / `SENDING` uncertain handling. | PDF p.6; `backend/app/services/workflow_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` |
+| M5-R4 | Module 5 | Provide architecture/workflow diagram matching implementation. | Mermaid diagrams in `docs/ARCHITECTURE.md` and `README.md`. | PDF p.6 | IMPLEMENTED | — |
+| M5-AC1 | Module 5 | One submission triggers complete sequence without further action. | End-to-end integration test on `POST /api/leads`. | PDF p.6 | IMPLEMENTED | `tests/test_email_workflow.py` + `docs/WORKFLOW_TEST_EVIDENCE.md` |
+| M5-AC2 | Module 5 | Diagram, README, and actual behaviour are consistent. | Verified in Phase 4; final audit in Phase 7/8. | PDF p.6 | IN_PROGRESS (Verified for backend; frontend pending) | — |
 
 ---
 
@@ -95,8 +95,8 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 | M6-S3 | Module 6 | LLM or API failure (timeouts, rate limits, auth errors, unavailability; lead not lost, graceful fallback). | Lead already committed; fallback updates `processing_status="MANUAL_REVIEW"` with sanitized `processing_error`. | PDF p.7; `backend/app/services/ai_service.py` | IMPLEMENTED | `tests/test_ai_analysis.py` |
 | M6-S4 | Module 6 | Invalid AI-generated JSON (detected, recovers/falls back, unvalidated output never stored). | Strict Pydantic validation (`AIAnalysis`); malformed/extra output discarded and lead flagged `MANUAL_REVIEW`. | PDF p.7; `backend/app/services/ai_service.py` | IMPLEMENTED | `tests/test_ai_analysis.py` |
 | M6-S5 | Module 6 | Database connection failure (no crash, no false success, no silent drop). | `db.rollback()` + `DatabaseOperationError` -> HTTP `503` with retry message. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_leads.py` (test 14) |
-| M6-S6 | Module 6 | Email delivery failure (recorded in email status; lead & analysis remain stored and retriable). | `email_status="FAILED"` + `email_error` saved; lead remains queryable/retriable. | PDF p.7 | PENDING (Phase 4/5) | — |
-| M6-S7 | Module 6 | Duplicate lead submissions (detected using documented rule; duplicate records/emails avoided). | SHA-256 `duplicate_fingerprint` + DB unique constraint + HTTP `409`. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED (DB & API; email pending Phase 4) | `tests/test_leads.py` (tests 9 & 17) |
+| M6-S6 | Module 6 | Email delivery failure (recorded in email status; lead & analysis remain stored and retriable). | `email_status="FAILED"` + `email_error` + `EmailAttempt` saved; lead & AI preserved. | PDF p.7; `backend/app/services/email_service.py` | IMPLEMENTED (Mock-verified) | `tests/test_email_workflow.py` |
+| M6-S7 | Module 6 | Duplicate lead submissions (detected using documented rule; duplicate records/emails avoided). | SHA-256 `duplicate_fingerprint` + DB unique constraint + HTTP `409`; skips AI & email. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
 | M6-AC1 | Module 6 | Each scenario tested with evidence (test output, logs, screenshots). | Pytest suite + `screenshots/` evidence. | PDF p.7 | PENDING | — |
 | M6-AC2 | Module 6 | Fallback mechanisms explained clearly and trade-offs understood. | Documented in `README.md` and `docs/ARCHITECTURE.md`. | PDF p.7 | PENDING | — |
 

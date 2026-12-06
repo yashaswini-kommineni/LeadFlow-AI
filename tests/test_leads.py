@@ -9,6 +9,8 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from backend.app.api.leads import get_app_settings
+from backend.app.core.config import Settings
 from backend.app.core.constants import EmailStatus, ProcessingStatus, ServiceCategory
 from backend.app.core.database import Base, get_db
 from backend.app.main import app
@@ -49,6 +51,7 @@ def client(test_session_factory) -> Generator[TestClient, None, None]:
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_lead_analyzer] = lambda: disabled_analyzer
+    app.dependency_overrides[get_app_settings] = lambda: Settings(email_mode="draft")
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -89,7 +92,7 @@ def test_valid_lead_submission_preserves_original_and_leaves_ai_null(client, tes
     assert body["service_required"] == "Mobile Application Development"
     assert body["enquiry_description"] == exact_enquiry
     assert body["processing_status"] == ProcessingStatus.MANUAL_REVIEW.value
-    assert body["email_status"] == EmailStatus.PENDING.value
+    assert body["email_status"] == EmailStatus.DRAFT.value
     assert body["retry_count"] == 0
     assert "duplicate_fingerprint" not in body
 

@@ -1,8 +1,8 @@
-"""SQLAlchemy database engine, session management, and initialization."""
+"""SQLAlchemy database engine, session management, and safe initialization."""
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from backend.app.core.config import settings
@@ -25,11 +25,29 @@ class Base(DeclarativeBase):
     """Modern SQLAlchemy 2.0 declarative base for ORM models."""
 
 
+def _ensure_sqlite_schema_compatibility() -> None:
+    """Safely add any missing nullable columns to existing SQLite tables without data loss."""
+    if not settings.database_url.startswith("sqlite"):
+        return
+    expected_lead_columns = {
+        "email_subject": "VARCHAR(255)",
+        "email_body": "TEXT",
+        "follow_up_needed": "BOOLEAN NOT NULL DEFAULT 0",
+    }
+    with engine.begin() as conn:
+        rows = conn.execute(text("PRAGMA table_info(leads)")).fetchall()
+        existing_cols = {row[1] for row in rows}
+        for col_name, col_def in expected_lead_columns.items():
+            if col_name not in existing_cols:
+                conn.execute(text(f"ALTER TABLE leads ADD COLUMN {col_name} {col_def}"))
+
+
 def init_db() -> None:
-    """Import all ORM models and create missing database tables."""
-    from backend.app.models import lead  # noqa: F401
+    """Import all ORM models, create missing tables, and preserve existing data."""
+    from backend.app.models import email_attempt, lead  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_schema_compatibility()
 
 
 def get_db() -> Generator[Session, None, None]:

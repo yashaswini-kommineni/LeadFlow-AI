@@ -2,74 +2,62 @@
 
 **AI-Powered Business Lead Management & Automated Follow-up System**
 
-> **Current Project Stage:** Phase 3 — Gemini AI Analysis, Prompt Engineering, Structured Output Validation & AI Failure Fallbacks.
-> Implemented: `GET /`, `GET /health`, `POST /api/leads` (with Gemini AI analysis & `MANUAL_REVIEW` fallback), `GET /api/leads`, `GET /api/leads/{id}`, Pydantic input/AI validation, SQLite/SQLAlchemy persistence, and SHA-256 duplicate protection.
-> Planned (not yet implemented): Automated email generation & SMTP/draft delivery (Phase 4), full email/retry workflows (Phase 5–6), and React + Vite frontend (Phase 6).
+> **Current Project Stage:** Phase 4 — Automated Email Generation, SMTP Integration, Draft Mode, Attempt History & Complete Workflow Orchestration.
+> Implemented: End-to-end 8-stage workflow (`POST /api/leads`), `GET /api/leads`, `GET /api/leads/{id}`, `GET /api/leads/{id}/email-attempts`, Gemini AI analysis (`gemini-3.5-flash-lite`), deterministic plain-text email generation, safe `draft` mode (live-verified), Python `smtplib` SMTP integration (mock-verified; live SMTP unverified without credentials), and SQLite persistence (`leads` + `email_attempts`).
+> Planned (not yet implemented): Controlled retry & human approval endpoints (Phases 5–6) and React + Vite frontend (Phase 6).
 
 ---
 
 ## Project Overview
 
-LeadFlow AI automates the handling of incoming business enquiries for a technology services company:
 1. **Captures and validates** customer enquiries via FastAPI + Pydantic *(Implemented — Phase 2)*.
-2. **Detects duplicate submissions** using a deterministic SHA-256 fingerprint + database unique constraint *(Implemented — Phase 2)*.
-3. **Persists** leads in SQLite via SQLAlchemy before external calls *(Implemented — Phase 2)*.
-4. **Analyses enquiries** using the **Google Gemini API** (`google-genai` SDK, `gemini-3.5-flash-lite`) with version-controlled prompts and strict Pydantic JSON validation *(Implemented — Phase 3)*.
-5. **Generates and delivers (or drafts)** personalised follow-up emails via Python SMTP *(Planned — Phase 4; `email_status` remains `PENDING`)*.
+2. **Detects duplicate submissions** using a deterministic SHA-256 fingerprint + DB unique constraint *(Implemented — Phase 2)*.
+3. **Persists** original leads in SQLite before external calls *(Implemented — Phase 2)*.
+4. **Analyses enquiries** with **Google Gemini** (`google-genai` SDK, `gemini-3.5-flash-lite`) + strict Pydantic validation and `MANUAL_REVIEW` fallback *(Implemented — Phase 3)*.
+5. **Generates and delivers (or drafts)** personalised plain-text acknowledgement emails via Python `smtplib` + `EmailMessage`, recording every attempt in `email_attempts` *(Implemented — Phase 4)*.
 
 ---
 
-## AI Configuration & Prompting (Phase 3)
+## Email Modes & Safety Guarantees
 
-- **SDK:** Official `google-genai` (`3.7.0`) — no deprecated `google-generativeai`.
-- **Model:** `gemini-3.5-flash-lite` (verified available and supporting structured JSON outputs).
-- **Prompt Template:** Stored in [backend/app/prompts/lead_analysis.txt](backend/app/prompts/lead_analysis.txt) and sent via `system_instruction`. Customer fields (`company_name`, `service_required`, `enquiry_description`—no email or name) are sent separately as untrusted data.
-- **Classification Policy:** Documented in [docs/AI_CLASSIFICATION_POLICY.md](docs/AI_CLASSIFICATION_POLICY.md).
-- **AI Failure Fallback:** If Gemini times out, rate-limits, returns invalid JSON, or fails validation, the original lead is preserved, unvalidated AI fields stay `null`, `processing_error` records a sanitized message, and `processing_status` is set to `MANUAL_REVIEW`.
-
----
-
-## Supported Service Categories & Lead Categories
-
-- **Service Categories (`ServiceCategory`):** `Web Development`, `Mobile Application Development`, `Software Integration`, `Data and AI Solutions`, `IT Consulting`, `Other`.
-- **Lead Categories (`LeadCategory`):** `New Project`, `Existing Project Enhancement`, `Support and Maintenance`, `Consultation`, `General Enquiry`, `Spam or Irrelevant`.
-- **Priorities (`LeadPriority`):** `High`, `Medium`, `Low`.
+- **Approach:** Supports both **draft mode** (`EMAIL_MODE=draft`, default & safe for local testing) and **automatic SMTP delivery** (`EMAIL_MODE=smtp`).
+- **Spam Safety:** Enquiries classified as `Spam or Irrelevant` are **always** held as `DRAFT` for manual review, even when `EMAIL_MODE=smtp`.
+- **No Unguaranteed Commitments:** Templates never invent prices, discounts, budgets, or delivery dates and never expose internal priority labels (`High`/`Medium`/`Low`).
+- **Mocked vs Live Verification:** Draft mode + Gemini AI was live-verified on port `8010`. Live SMTP delivery was not executed because no real SMTP credentials are configured (tested via controlled mocks).
 
 ---
 
-## API Endpoints (Phase 3)
+## API Endpoints (Phase 4)
 
-> **Security Notice:** `GET /api/leads` and `GET /api/leads/{id}` are for **local development and testing only**. Do not expose them publicly without authentication and access controls.
+> **Security Notice:** `GET /api/leads`, `GET /api/leads/{id}`, and `GET /api/leads/{id}/email-attempts` are for **local development and testing only**. Do not expose publicly without authentication.
 
 | Method | Path | Status Codes | Purpose |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/` | `200` | Basic running status (`{"message": "LeadFlow AI is running"}`) |
-| `GET` | `/health` | `200` | Health check (`{"status": "healthy"}`) |
-| `POST` | `/api/leads` | `201`, `409`, `422`, `503` | Validate, persist, and run Gemini AI analysis (`ANALYZED` or `MANUAL_REVIEW`) |
-| `GET` | `/api/leads` | `200`, `503` | Paginated list of stored leads (`limit`, `offset`) |
+| `GET` | `/` | `200` | Basic running status |
+| `GET` | `/health` | `200` | Health check |
+| `POST` | `/api/leads` | `201`, `409`, `422`, `503` | Run complete end-to-end lead capture, AI analysis, and email draft/delivery workflow |
+| `GET` | `/api/leads` | `200`, `503` | Paginated list of stored leads |
 | `GET` | `/api/leads/{id}` | `200`, `404`, `503` | Retrieve a single lead by ID |
+| `GET` | `/api/leads/{id}/email-attempts` | `200`, `404`, `503` | Retrieve chronological email attempt history for a lead |
 
 ---
 
-## Quick Start (Phase 3)
+## Quick Start (Phase 4)
 
 ```powershell
-# 1. Activate virtual environment
+# 1. Activate virtual environment & install dependencies
 .\.venv\Scripts\Activate.ps1
-
-# 2. Install dependencies
 python -m pip install -r requirements.txt
 
-# 3. Configure local .env (copy from .env.example and add your GEMINI_API_KEY)
+# 2. Configure local .env (keep EMAIL_MODE=draft for safe testing)
 Copy-Item .env.example .env
 
-# 4. Run automated tests (52 isolated tests, mocked AI)
+# 3. Run automated tests (73 isolated tests)
 .\.venv\Scripts\python.exe -m pytest -v
 
-# 5. Start the FastAPI server (port 8010 if 8000 is occupied)
+# 4. Start the FastAPI server (port 8010 if 8000 is occupied)
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8010
 ```
-Open Swagger UI at `http://127.0.0.1:8010/docs`.
 
 ---
 
@@ -79,8 +67,8 @@ Open Swagger UI at `http://127.0.0.1:8010/docs`.
 - [Requirements Traceability Matrix](docs/REQUIREMENTS_TRACKER.md)
 - [System Architecture](docs/ARCHITECTURE.md)
 - [AI Classification Policy](docs/AI_CLASSIFICATION_POLICY.md)
-- [AI Test Evidence (10 Live Gemini Enquiries)](docs/AI_TEST_EVIDENCE.md)
+- [Email Integration & Workflow](docs/EMAIL_INTEGRATION.md)
+- [Phase 3 AI Test Evidence](docs/AI_TEST_EVIDENCE.md)
+- [Phase 4 Workflow Test Evidence](docs/WORKFLOW_TEST_EVIDENCE.md)
 - [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md)
-- [Phase 1 Report](docs/PHASE_1_REPORT.md)
-- [Phase 2 Report](docs/PHASE_2_REPORT.md)
-- [Phase 3 Report](docs/PHASE_3_REPORT.md)
+- [Phase 1–4 Reports](docs/PHASE_4_REPORT.md)
