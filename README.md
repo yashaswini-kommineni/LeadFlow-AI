@@ -2,85 +2,88 @@
 
 **AI-Powered Business Lead Management & Automated Follow-up System**
 
-> **Current Project Stage:** Phase 1 — Foundation and Architecture.
-> Only the foundational FastAPI skeleton (`GET /`, `GET /health`, and Swagger `/docs`) is implemented so far. Lead submission, database persistence, Gemini AI analysis, SMTP email delivery, error-handling fallbacks, and the React frontend are planned for Phases 2–6.
+> **Current Project Stage:** Phase 2 — Lead Capture, Validation, SQLite Database Integration & Duplicate Protection.
+> Implemented: `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{id}`, Pydantic validation, SQLite/SQLAlchemy persistence, and SHA-256 duplicate protection.
+> Planned (not yet implemented): Gemini AI analysis (Phase 3), SMTP/draft email delivery (Phase 4), full Module 6 AI/email failure fallbacks (Phase 5), and React + Vite frontend (Phase 6).
 
 ---
 
 ## Project Overview
 
 LeadFlow AI automates the handling of incoming business enquiries for a technology services company:
-1. Captures and validates customer enquiries via REST API and web form *(planned)*.
-2. Detects duplicate submissions *(planned)*.
-3. Analyses enquiries using the **Google Gemini API** (`google-genai` SDK) to extract structured JSON (requested service, category, High/Medium/Low priority, primary requirements, and summary) *(planned)*.
-4. Persists leads, AI analysis, and email delivery status in **SQLite** via **SQLAlchemy** *(planned)*.
-5. Generates and delivers (or saves as draft) personalised follow-up emails via **Python SMTP** *(planned)*.
+1. **Captures and validates** customer enquiries via FastAPI + Pydantic *(Implemented in Phase 2)*.
+2. **Detects duplicate submissions** using a deterministic SHA-256 fingerprint + database unique constraint *(Implemented in Phase 2)*.
+3. **Persists** leads in SQLite via SQLAlchemy with `PENDING` processing and email statuses *(Implemented in Phase 2)*.
+4. **Analyses enquiries** using the Google Gemini API (`google-genai` SDK) to extract structured JSON *(Planned — Phase 3)*.
+5. **Generates and delivers (or drafts)** personalised follow-up emails via Python SMTP *(Planned — Phase 4)*.
 
 ---
 
-## Folder Structure
+## Supported Service Categories
 
-```text
-LeadFlow-AI/
-├── backend/
-│   └── app/
-│       ├── __init__.py       # Marks backend.app as a Python package
-│       ├── main.py           # FastAPI entry point (Phase 1: /, /health, /docs)
-│       ├── api/              # Route handlers (Phase 2+)
-│       ├── models/           # SQLAlchemy ORM database models (Phase 2+)
-│       ├── schemas/          # Pydantic request/response & AI JSON schemas (Phase 2+)
-│       ├── services/         # Business logic: AI, email, duplicate & workflow services (Phase 2+)
-│       ├── core/             # Config, logging, and database session setup (Phase 2+)
-│       └── prompts/          # Version-controlled LLM prompt templates (Phase 3+)
-├── frontend/                 # React + Vite web form & dashboard (Phase 6)
-├── tests/                    # Pytest automated test suite
-│   └── test_health.py        # Phase 1 endpoint & Swagger tests
-├── docs/                     # Project documentation
-│   ├── ASSIGNMENT_REQUIREMENTS.md
-│   ├── REQUIREMENTS_TRACKER.md
-│   ├── ARCHITECTURE.md
-│   ├── IMPLEMENTATION_ROADMAP.md
-│   └── PHASE_1_REPORT.md
-├── screenshots/              # Evidence screenshots for final submission (Phase 7–8)
-├── .env.example              # Environment variable template (no real secrets)
-├── .gitignore                # Excludes .venv, .env, DB files, caches, confidential PDF
-├── requirements.txt          # Direct Python dependencies with pinned versions
-└── README.md                 # Project overview and setup instructions
-```
+Centralized in `backend/app/core/constants.py` (`ServiceCategory` enum):
+- `Web Development`
+- `Mobile Application Development`
+- `Software Integration`
+- `Data and AI Solutions`
+- `IT Consulting`
+- `Other`
 
 ---
 
-## Quick Start (Phase 1)
+## Input Validation Rules
 
-### 1. Create and Activate Virtual Environment (Windows PowerShell)
+Enforced by `LeadCreate` (`backend/app/schemas/lead.py`) before any database write:
+- `customer_name`: required, non-empty/non-whitespace-only (trimmed), max 100 characters.
+- `email`: required, valid email format (`EmailStr` via `email-validator`), max 254 characters.
+- `company_name`: required, non-empty/non-whitespace-only (trimmed), max 150 characters.
+- `service_required`: required, must match one of the 6 `ServiceCategory` values.
+- `enquiry_description`: required, non-empty/non-whitespace-only, max 5000 characters. **Preserved exactly as submitted** in the database.
+
+---
+
+## Duplicate Detection Strategy
+
+- **Rule:** A submission is a duplicate if it has the same normalized `email`, `customer_name`, `company_name`, `service_required`, and `enquiry_description`.
+- **Fingerprint:** Whitespace is collapsed and text is lowercased for fingerprint generation only, serialized deterministically as a JSON array, and hashed with **SHA-256** (`duplicate_fingerprint`).
+- **Database Enforcement:** `duplicate_fingerprint` has a `UNIQUE` index/constraint in SQLite, preventing duplicates even under concurrent requests.
+- **Limitation:** Rewording the enquiry text produces a different fingerprint (intentional, so different enquiries from the same customer are accepted). Semantic/near-duplicate detection is outside Phase 2 scope.
+
+---
+
+## API Endpoints (Phase 2)
+
+> **Security Notice:** `GET /api/leads` and `GET /api/leads/{id}` are for **local development and testing only**. Do not expose them publicly without authentication and access controls.
+
+| Method | Path | Status Codes | Purpose |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/` | `200` | Basic running status (`{"message": "LeadFlow AI is running"}`) |
+| `GET` | `/health` | `200` | Health check (`{"status": "healthy"}`) |
+| `POST` | `/api/leads` | `201`, `409`, `422`, `503` | Validate and store a new lead |
+| `GET` | `/api/leads` | `200`, `503` | Paginated list of stored leads (`limit`, `offset`) |
+| `GET` | `/api/leads/{id}` | `200`, `404`, `503` | Retrieve a single lead by ID |
+
+### Database Failure Behaviour
+If SQLite fails during insertion or query, the transaction is rolled back (`db.rollback()`) and the API returns **HTTP `503 Service Unavailable`** informing the caller that the submission was not saved and can be retried. False success is never reported.
+
+---
+
+## Quick Start (Phase 2)
+
 ```powershell
-py -m venv .venv
+# 1. Activate virtual environment
 .\.venv\Scripts\Activate.ps1
-```
 
-### 2. Install Dependencies
-```powershell
+# 2. Install dependencies
 python -m pip install -r requirements.txt
-```
 
-### 3. Configure Environment Variables (Optional in Phase 1)
-```powershell
-Copy-Item .env.example .env
-```
-*(In Phase 1, no API keys are required to run the health-check API.)*
-
-### 4. Run the FastAPI Server
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload
-```
-- Root endpoint: `http://127.0.0.1:8000/` -> `{"message": "LeadFlow AI is running"}`
-- Health endpoint: `http://127.0.0.1:8000/health` -> `{"status": "healthy"}`
-- Swagger UI: `http://127.0.0.1:8000/docs`
-
-### 5. Run Automated Tests
-```powershell
+# 3. Run automated tests (uses isolated temporary SQLite DB)
 .\.venv\Scripts\python.exe -m pytest -v
+
+# 4. Start the FastAPI server (port 8010 if 8000 is occupied)
+.\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8010
 ```
+Open Swagger UI at `http://127.0.0.1:8010/docs`.
 
 ---
 
@@ -90,4 +93,5 @@ Copy-Item .env.example .env
 - [Requirements Traceability Matrix](docs/REQUIREMENTS_TRACKER.md)
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md)
-- [Phase 1 Learning & Handover Report](docs/PHASE_1_REPORT.md)
+- [Phase 1 Report](docs/PHASE_1_REPORT.md)
+- [Phase 2 Report](docs/PHASE_2_REPORT.md)

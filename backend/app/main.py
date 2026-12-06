@@ -1,17 +1,35 @@
-"""Minimal FastAPI application entry point for LeadFlow AI (Phase 1)."""
+"""FastAPI application entry point for LeadFlow AI."""
+
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from backend.app.api.leads import router as leads_router
+from backend.app.core.config import settings
+from backend.app.core.database import init_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Initialize database tables on application startup."""
+    init_db()
+    yield
+
+
 app = FastAPI(
-    title="LeadFlow AI",
+    title=settings.app_name,
     description=(
         "AI-Powered Business Lead Management & Automated Follow-up System. "
-        "Phase 1 provides the foundational API skeleton and health checks."
+        "Phase 2 provides lead capture, validation, SQLite persistence, "
+        "lead retrieval, and duplicate detection."
     ),
-    version="0.1.0",
+    version="0.2.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
+
+app.include_router(leads_router)
 
 
 @app.get("/", tags=["Health"])

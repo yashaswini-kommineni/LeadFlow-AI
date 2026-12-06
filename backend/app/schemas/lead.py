@@ -1,0 +1,95 @@
+"""Pydantic validation and response schemas for lead capture and retrieval."""
+
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from backend.app.core.constants import ServiceCategory
+
+
+class LeadCreate(BaseModel):
+    """Input validation schema for incoming customer lead submissions."""
+
+    customer_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="Full name of the prospective customer.",
+    )
+    email: EmailStr = Field(
+        ...,
+        max_length=254,
+        description="Valid business or personal email address.",
+    )
+    company_name: str = Field(
+        ...,
+        min_length=1,
+        max_length=150,
+        description="Name of the customer's company or organisation.",
+    )
+    service_required: ServiceCategory = Field(
+        ...,
+        description="Requested service category from the supported list.",
+    )
+    enquiry_description: str = Field(
+        ...,
+        min_length=1,
+        max_length=5000,
+        description="Customer's enquiry text (preserved exactly as submitted).",
+    )
+
+    @field_validator("customer_name", "company_name", mode="before")
+    @classmethod
+    def strip_and_require_non_empty(cls, value: object, info) -> str:
+        """Reject non-string, empty, or whitespace-only values and trim outer spaces."""
+        if not isinstance(value, str):
+            raise ValueError(f"{info.field_name} must be a valid text string.")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError(f"{info.field_name} cannot be empty or whitespace-only.")
+        return cleaned
+
+    @field_validator("enquiry_description", mode="before")
+    @classmethod
+    def validate_enquiry_preserve_original(cls, value: object) -> str:
+        """Reject empty/whitespace-only enquiries while preserving exact original text."""
+        if not isinstance(value, str):
+            raise ValueError("enquiry_description must be a valid text string.")
+        if not value.strip():
+            raise ValueError("enquiry_description cannot be empty or whitespace-only.")
+        return value
+
+
+class LeadResponse(BaseModel):
+    """Safe API response schema for a single lead (excludes internal fingerprint)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    customer_name: str
+    email: str
+    company_name: str
+    service_required: str
+    enquiry_description: str
+    requested_service: str | None = None
+    lead_category: str | None = None
+    priority: str | None = None
+    priority_reason: str | None = None
+    primary_requirements: list[str] | None = None
+    summary: str | None = None
+    processing_status: str
+    email_status: str
+    processing_error: str | None = None
+    email_error: str | None = None
+    retry_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class LeadListResponse(BaseModel):
+    """Paginated API response schema for listing stored leads."""
+
+    items: list[LeadResponse]
+    total: int
+    limit: int
+    offset: int

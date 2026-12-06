@@ -13,14 +13,14 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 
 | Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| M1-R1 | Module 1 | Provide a lead submission interface (web form, HTTP API endpoint, or both). | `POST /api/leads` FastAPI endpoint + React/Vite submission form. | PDF p.3; `backend/app/api/`, `frontend/` | PENDING | — |
-| M1-R2 | Module 1 | Accept fields: customer name, email address, company name, service required, enquiry description. | Pydantic `LeadCreate` schema in `backend/app/schemas/`. | PDF p.3; `backend/app/schemas/` | PENDING | — |
-| M1-R3 | Module 1 | Validate all incoming data before further processing (required fields, email format, length limits). | Pydantic field validators (`EmailStr`, min/max lengths, non-empty stripped strings). | PDF p.3; `backend/app/schemas/` | PENDING | — |
-| M1-R4 | Module 1 | Return clear, meaningful responses for successful and failed submissions. | Structured JSON success (`201`/`200`) and HTTP `422`/`400` validation error payloads. | PDF p.3; `backend/app/api/` | PENDING | — |
-| M1-R5 | Module 1 | Receive and process submitted data using Python or Node.js. | Python 3.14 + FastAPI backend. | PDF p.3; `backend/app/main.py` | IN_PROGRESS (Health skeleton only) | `tests/test_health.py` |
-| M1-AC1 | Module 1 | Valid submission is accepted and passed into the workflow. | `POST /api/leads` triggers orchestrator after validation. | PDF p.3 | PENDING | — |
-| M1-AC2 | Module 1 | Invalid submission is rejected with descriptive message and not processed further. | FastAPI/Pydantic rejects before DB, AI, or email calls. | PDF p.3 | PENDING | — |
-| M1-AC3 | Module 1 | Endpoint behaviour (inputs, outputs, status codes) is documented. | Swagger `/docs` + `docs/ARCHITECTURE.md` + `README.md`. | PDF p.3 | IN_PROGRESS (Health endpoints in `/docs`) | `tests/test_health.py` |
+| M1-R1 | Module 1 | Provide a lead submission interface (web form, HTTP API endpoint, or both). | `POST /api/leads` FastAPI endpoint (implemented); React form planned for Phase 6. | PDF p.3; `backend/app/api/leads.py` | IMPLEMENTED (API endpoint) | `tests/test_leads.py` |
+| M1-R2 | Module 1 | Accept fields: customer name, email address, company name, service required, enquiry description. | Pydantic `LeadCreate` schema in `backend/app/schemas/lead.py`. | PDF p.3; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` |
+| M1-R3 | Module 1 | Validate all incoming data before further processing (required fields, email format, length limits). | Pydantic field validators (`EmailStr`, min/max lengths, non-empty stripped strings, `ServiceCategory` enum). | PDF p.3; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` (8 validation cases) |
+| M1-R4 | Module 1 | Return clear, meaningful responses for successful and failed submissions. | `201` (`LeadResponse`), `422` (field errors), `409` (duplicate), `503` (DB failure). | PDF p.3; `backend/app/api/leads.py` | IMPLEMENTED | `tests/test_leads.py` + live check |
+| M1-R5 | Module 1 | Receive and process submitted data using Python or Node.js. | Python 3.14 + FastAPI + SQLAlchemy backend. | PDF p.3; `backend/app/main.py` | IMPLEMENTED | `tests/test_health.py`, `tests/test_leads.py` |
+| M1-AC1 | Module 1 | Valid submission is accepted and passed into the workflow. | `POST /api/leads` persists valid lead with `PENDING` status; AI/email workflow stages pending Phases 3–4. | PDF p.3; `backend/app/api/leads.py` | IN_PROGRESS (Persisted; AI/email pending) | `tests/test_leads.py` |
+| M1-AC2 | Module 1 | Invalid submission is rejected with descriptive message and not processed further. | FastAPI/Pydantic rejects (`422`) before DB, AI, or email calls. | PDF p.3; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` (0 DB rows verified) |
+| M1-AC3 | Module 1 | Endpoint behaviour (inputs, outputs, status codes) is documented. | Swagger `/docs` + `README.md` + `docs/ARCHITECTURE.md`. | PDF p.3 | IMPLEMENTED (Health + Lead endpoints) | `tests/test_health.py` + `/docs` |
 
 ---
 
@@ -62,14 +62,14 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 
 | Req ID | Module | Original Requirement / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| M4-R1 | Module 4 | Use SQLite, MySQL, PostgreSQL, or other suitable database. | SQLite with SQLAlchemy ORM (`leadflow.db`). | PDF p.5; `backend/app/models/` | PENDING | — |
-| M4-R2 | Module 4 | Appropriate schema with suitable data types, primary key, and constraints. | `leads` table with integer PK, NOT NULL constraints, indexed email, check/enum statuses. | PDF p.5 | PENDING | — |
-| M4-R3 | Module 4 | Store all 10 required fields (Lead ID, Customer name, Email, Company name, Original enquiry, Service category, AI summary, Priority, Timestamp, Email status). | All 10 mandatory columns + operational fields (`processing_status`, `priority_reason`, `primary_requirements`, `retry_count`, etc.). | PDF p.5 | PENDING | — |
+| M4-R1 | Module 4 | Use SQLite, MySQL, PostgreSQL, or other suitable database. | SQLite with SQLAlchemy 2.0 ORM (`leadflow.db`). | PDF p.5; `backend/app/core/database.py` | IMPLEMENTED | `tests/test_leads.py` |
+| M4-R2 | Module 4 | Appropriate schema with suitable data types, primary key, and constraints. | `leads` table with integer PK, NOT NULL constraints, indexed email, unique `duplicate_fingerprint`. | PDF p.5; `backend/app/models/lead.py` | IMPLEMENTED | `tests/test_leads.py` |
+| M4-R3 | Module 4 | Store all 10 required fields (Lead ID, Customer name, Email, Company name, Original enquiry, Service category, AI summary, Priority, Timestamp, Email status). | All fields defined on `Lead`; input/timestamp/status populated in Phase 2, AI fields remain NULL until Phase 3. | PDF p.5; `backend/app/models/lead.py` | IN_PROGRESS (Schema ready; AI fields NULL until Phase 3) | `tests/test_leads.py` |
 | M4-R4 | Module 4 | Update email status after each delivery attempt. | Explicit DB commit after email send/draft/fail. | PDF p.5 | PENDING | — |
-| M4-R5 | Module 4 | Provide a way to view stored leads (query script, API endpoint, or view). | `GET /api/leads` and `GET /api/leads/{id}` + React Lead Dashboard. | PDF p.5 | PENDING | — |
-| M4-AC1 | Module 4 | Every successfully processed lead is stored with its AI analysis. | Verified via DB query / API response tests. | PDF p.5 | PENDING | — |
-| M4-AC2 | Module 4 | Schema is documented and design choices explainable. | Documented in `docs/ARCHITECTURE.md` and `README.md`. | PDF p.5 | PENDING | — |
-| M4-AC3 | Module 4 | Data integrity protected against duplicate records. | Duplicate detection rule before inserting/processing new lead. | PDF p.5 | PENDING | — |
+| M4-R5 | Module 4 | Provide a way to view stored leads (query script, API endpoint, or view). | `GET /api/leads` and `GET /api/leads/{id}` implemented (local dev); React Dashboard in Phase 6. | PDF p.5; `backend/app/api/leads.py` | IMPLEMENTED (API endpoints) | `tests/test_leads.py` + live check |
+| M4-AC1 | Module 4 | Every successfully processed lead is stored with its AI analysis. | Valid leads persisted in Phase 2; AI analysis population pending Phase 3. | PDF p.5 | IN_PROGRESS (Lead persistence done; AI pending) | `tests/test_leads.py` |
+| M4-AC2 | Module 4 | Schema is documented and design choices explainable. | Documented in `docs/ARCHITECTURE.md`, `README.md`, and `docs/PHASE_2_REPORT.md`. | PDF p.5 | IMPLEMENTED | — |
+| M4-AC3 | Module 4 | Data integrity protected against duplicate records. | SHA-256 `duplicate_fingerprint` + DB unique constraint + `409` handling. | PDF p.5; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_leads.py` (tests 9 & 17) |
 
 ---
 
@@ -90,13 +90,13 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 
 | Req ID | Module | Error Scenario / Acceptance Criterion | Proposed Implementation | Source File / PDF Page | Status | Testing Evidence |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| M6-S1 | Module 6 | Invalid input (rejected, nothing stored, no AI/email call). | Pydantic validation rejects at API boundary (`422`). | PDF p.6 | PENDING | — |
-| M6-S2 | Module 6 | Missing customer information (missing/empty fields identified specifically). | Pydantic error details list exact missing/empty fields. | PDF p.6 | PENDING | — |
-| M6-S3 | Module 6 | LLM or API failure (timeouts, rate limits, auth errors, unavailability; lead not lost, graceful fallback). | Lead already saved with `pending` status; fallback updates `processing_status="needs_manual_review"` and logs error. | PDF p.7 | PENDING | — |
-| M6-S4 | Module 6 | Invalid AI-generated JSON (detected, recovers/falls back, unvalidated output never stored). | Strict Pydantic validation; malformed output discarded and lead flagged for manual review. | PDF p.7 | PENDING | — |
-| M6-S5 | Module 6 | Database connection failure (no crash, no false success, no silent drop). | SQLAlchemy `SQLAlchemyError` handler returns HTTP `503` with clear error message. | PDF p.7 | PENDING | — |
-| M6-S6 | Module 6 | Email delivery failure (recorded in email status; lead & analysis remain stored and retriable). | `email_status="failed"` + `error_message` saved; lead remains queryable/retriable. | PDF p.7 | PENDING | — |
-| M6-S7 | Module 6 | Duplicate lead submissions (detected using documented rule; duplicate records/emails avoided). | Check normalized email + enquiry/time window; return `409 Conflict` or existing lead reference without re-sending email. | PDF p.7 | PENDING | — |
+| M6-S1 | Module 6 | Invalid input (rejected, nothing stored, no AI/email call). | Pydantic validation rejects at API boundary (`422`); 0 DB rows verified. | PDF p.6; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` |
+| M6-S2 | Module 6 | Missing customer information (missing/empty fields identified specifically). | Pydantic error details list exact missing/empty fields (`loc`). | PDF p.6; `backend/app/schemas/lead.py` | IMPLEMENTED | `tests/test_leads.py` |
+| M6-S3 | Module 6 | LLM or API failure (timeouts, rate limits, auth errors, unavailability; lead not lost, graceful fallback). | Lead already saved with `PENDING` status; fallback updates `processing_status="NEEDS_MANUAL_REVIEW"` and logs error. | PDF p.7 | PENDING (Phase 3/5) | — |
+| M6-S4 | Module 6 | Invalid AI-generated JSON (detected, recovers/falls back, unvalidated output never stored). | Strict Pydantic validation; malformed output discarded and lead flagged for manual review. | PDF p.7 | PENDING (Phase 3/5) | — |
+| M6-S5 | Module 6 | Database connection failure (no crash, no false success, no silent drop). | `db.rollback()` + `DatabaseOperationError` -> HTTP `503` with retry message. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_leads.py` (test 14) |
+| M6-S6 | Module 6 | Email delivery failure (recorded in email status; lead & analysis remain stored and retriable). | `email_status="FAILED"` + `email_error` saved; lead remains queryable/retriable. | PDF p.7 | PENDING (Phase 4/5) | — |
+| M6-S7 | Module 6 | Duplicate lead submissions (detected using documented rule; duplicate records/emails avoided). | SHA-256 `duplicate_fingerprint` + DB unique constraint + HTTP `409`. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED (DB & API; email pending Phase 4) | `tests/test_leads.py` (tests 9 & 17) |
 | M6-AC1 | Module 6 | Each scenario tested with evidence (test output, logs, screenshots). | Pytest suite + `screenshots/` evidence. | PDF p.7 | PENDING | — |
 | M6-AC2 | Module 6 | Fallback mechanisms explained clearly and trade-offs understood. | Documented in `README.md` and `docs/ARCHITECTURE.md`. | PDF p.7 | PENDING | — |
 

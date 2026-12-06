@@ -1,7 +1,8 @@
 # System Architecture — LeadFlow AI
 
-> **Implementation Status Notice:**
-> In Phase 1, only the foundational FastAPI application (`GET /`, `GET /health`, Swagger `/docs`) is **IMPLEMENTED**. All lead-processing endpoints, database models, Gemini AI integration, SMTP email integration, workflow orchestration, and the React frontend described below are **PROPOSED** for Phases 2–6.
+> **Implementation Status Notice (Updated in Phase 2):**
+> - **IMPLEMENTED (Phase 1–2):** FastAPI app & lifespan DB init (`main.py`), configuration & constants (`core/config.py`, `core/constants.py`), SQLite + SQLAlchemy session management (`core/database.py`), `Lead` ORM model (`models/lead.py`), Pydantic validation & response schemas (`schemas/lead.py`), SHA-256 duplicate detection & CRUD (`services/lead_service.py`), and `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}` (`api/leads.py`).
+> - **PROPOSED (Phases 3–6):** Gemini AI analysis, structured AI JSON validation, SMTP/draft email delivery, full workflow orchestration, AI/email error fallbacks, and React + Vite frontend.
 
 ---
 
@@ -60,14 +61,14 @@ flowchart TD
 
 | Component | Status | Responsibility |
 | :--- | :--- | :--- |
-| `backend/app/main.py` | **IMPLEMENTED (Phase 1)** | Creates the FastAPI app, configures Swagger metadata, and exposes `GET /` and `GET /health`. |
-| `backend/app/core/` | **PROPOSED** | Environment configuration (`pydantic-settings` / `os.getenv`), logging setup, and database session factory. |
-| `backend/app/schemas/` | **PROPOSED** | Pydantic models for incoming lead requests (`LeadCreate`), structured AI responses (`LeadAnalysis`), and API responses (`LeadResponse`). |
-| `backend/app/models/` | **PROPOSED** | SQLAlchemy ORM models (`Lead`) mapping Python objects to SQLite tables. |
-| `backend/app/prompts/` | **PROPOSED** | Version-controlled prompt templates and documented priority/category rubrics. |
-| `backend/app/services/` | **PROPOSED** | Business logic modules: `lead_service.py`, `ai_service.py`, `email_service.py`, `workflow_service.py`. |
-| `backend/app/api/` | **PROPOSED** | FastAPI route handlers (`leads.py`). |
-| `frontend/` | **PROPOSED** | React + Vite UI for submitting leads and viewing the Lead Dashboard. |
+| `backend/app/main.py` | **IMPLEMENTED (Phase 1–2)** | Creates the FastAPI app, runs `init_db()` via lifespan, registers routers, and exposes `GET /` and `GET /health`. |
+| `backend/app/core/` | **IMPLEMENTED (Phase 2)** | `config.py` (`.env` settings), `constants.py` (`ServiceCategory`, `ProcessingStatus`, `EmailStatus`), `database.py` (SQLAlchemy engine, `SessionLocal`, `Base`, `init_db`, `get_db`). |
+| `backend/app/schemas/` | **IMPLEMENTED (Phase 2)** | `lead.py`: `LeadCreate` input validation, `LeadResponse` (hides `duplicate_fingerprint`), `LeadListResponse`. AI `LeadAnalysis` schema is **PROPOSED (Phase 3)**. |
+| `backend/app/models/` | **IMPLEMENTED (Phase 2)** | `lead.py`: SQLAlchemy `Lead` ORM model mapping to the `leads` SQLite table. |
+| `backend/app/prompts/` | **PROPOSED (Phase 3)** | Version-controlled prompt templates and documented priority/category rubrics. |
+| `backend/app/services/` | **PARTIAL (Phase 2)** | `lead_service.py` (**IMPLEMENTED**: duplicate fingerprint, persistence, retrieval). `ai_service.py`, `email_service.py`, `workflow_service.py` (**PROPOSED**). |
+| `backend/app/api/` | **IMPLEMENTED (Phase 2)** | `leads.py`: `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}`. Retry/approval routes are **PROPOSED**. |
+| `frontend/` | **PROPOSED (Phase 6)** | React + Vite UI for submitting leads and viewing the Lead Dashboard. |
 
 ---
 
@@ -118,9 +119,9 @@ Database: **SQLite** (`leadflow.db`) via **SQLAlchemy ORM**.
 | `GET` | `/` | **IMPLEMENTED (Phase 1)** | Returns `{"message": "LeadFlow AI is running"}` (`200`). |
 | `GET` | `/health` | **IMPLEMENTED (Phase 1)** | Returns `{"status": "healthy"}` (`200`). |
 | `GET` | `/docs` | **IMPLEMENTED (Phase 1)** | Interactive Swagger UI documentation. |
-| `POST` | `/api/leads` | **PROPOSED (Phase 2–4)** | Submit a new lead and trigger the automated workflow. Returns `201` (created), `409` (duplicate), `422` (validation error), or `503` (DB error). |
-| `GET` | `/api/leads` | **PROPOSED (Phase 2)** | List stored leads with optional filtering by `priority`, `email_status`, or `processing_status`. |
-| `GET` | `/api/leads/{lead_id}` | **PROPOSED (Phase 2)** | Retrieve full details for a single lead (`404` if not found). |
+| `POST` | `/api/leads` | **IMPLEMENTED (Phase 2)** | Validate, check duplicate fingerprint, and persist lead (`201`, `409`, `422`, `503`). AI/email orchestration is **PROPOSED (Phases 3–4)**. |
+| `GET` | `/api/leads` | **IMPLEMENTED (Phase 2)** | Paginated list of stored leads (`limit`, `offset`). Local development only. |
+| `GET` | `/api/leads/{lead_id}` | **IMPLEMENTED (Phase 2)** | Retrieve full details for a single lead (`404` if not found). Local development only. |
 | `POST` | `/api/leads/{lead_id}/retry` | **PROPOSED (Phase 5/6)** | Controlled retry for failed AI analysis or failed email delivery. |
 | `POST` | `/api/leads/{lead_id}/approve-email` | **PROPOSED (Phase 6)** | Human approval action to send a saved email draft. |
 
