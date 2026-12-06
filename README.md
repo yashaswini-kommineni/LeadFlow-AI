@@ -2,9 +2,9 @@
 
 **AI-Powered Business Lead Management & Automated Follow-up System**
 
-> **Current Project Stage:** Phase 5 — Reliability Audit, Bounded Retries, Structured Logging, Interrupted-Lead Inspection & Security Hardening.
-> Implemented: End-to-end 8-stage workflow (`POST /api/leads`), bounded exponential-backoff AI retries (`AI_MAX_ATTEMPTS=3`), safe pre-submit SMTP retry, structured sanitized logging (`leadflow.*`), interrupted-lead inspection (`GET /api/leads/interrupted`), local secret scanner (`scripts/check_secrets.py`), and 81 passing automated tests.
-> Planned (not yet implemented): React + Vite frontend, Lead Dashboard UI, Human Approval Workflow, and Follow-up Reminders (Phase 6).
+> **Current Project Stage:** Phase 6 — React + Vite Frontend, Lead Management Dashboard, Follow-Up Reminders & Human Email Approval Workflow.
+> Implemented: Full-stack LeadFlow AI (FastAPI + SQLite + Gemini + Python SMTP/Draft + Bounded Retries + Structured Logging + React/Vite CRM UI).
+> Remaining: Phase 7–8 final testing, security audit, screenshots, and 3–5 minute demo video.
 
 ---
 

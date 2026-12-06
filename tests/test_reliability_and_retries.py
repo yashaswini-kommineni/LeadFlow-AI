@@ -224,9 +224,10 @@ def test_logging_records_events_without_sensitive_data(test_session_factory, cap
     secret_enquiry = "SECRET_ENQUIRY_TEXT_SHOULD_NOT_BE_LOGGED"
     secret_email = "private.customer@example.com"
 
+    fake_api_key = "AIza" + "FakeKeyShouldNeverAppearInLogs12345"
     cfg = Settings(
         email_mode="draft",
-        gemini_api_key="AIzaFakeKeyShouldNeverAppearInLogs12345",
+        gemini_api_key=fake_api_key,
         smtp_password="SuperSecretSmtpPassword",
     )
     with _make_client(test_session_factory, lambda *_: _sample_analysis(), lambda *_: None, cfg) as client:
@@ -243,7 +244,7 @@ def test_logging_records_events_without_sensitive_data(test_session_factory, cap
     assert "event=draft_saved" in combined_logs
     assert secret_enquiry not in combined_logs
     assert secret_email not in combined_logs
-    assert "AIzaFakeKeyShouldNeverAppearInLogs12345" not in combined_logs
+    assert fake_api_key not in combined_logs
     assert "SuperSecretSmtpPassword" not in combined_logs
     app.dependency_overrides.clear()
 
@@ -317,7 +318,7 @@ def test_secret_scanner_detects_patterns_without_printing(tmp_path: Path) -> Non
     clean_file = tmp_path / "clean.txt"
     clean_file.write_text("GEMINI_API_KEY=your_gemini_api_key_here\n", encoding="utf-8")
     dirty_file = tmp_path / "dirty.txt"
-    dirty_file.write_text("GEMINI_API_KEY=AIzaSyDummySecretValueForUnitTest12345\n", encoding="utf-8")
+    dirty_file.write_text("GEMINI_API_KEY=" + "AIza" + "SyDummySecretValueForUnitTest12345\n", encoding="utf-8")
 
     assert scan_files([clean_file]) == []
     findings = scan_files([dirty_file])

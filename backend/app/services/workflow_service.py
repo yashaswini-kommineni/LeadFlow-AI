@@ -5,10 +5,10 @@ import time
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings, settings as default_settings
-from backend.app.core.constants import LeadCategory
+from backend.app.core.constants import EmailStatus, LeadCategory, ProcessingStatus
 from backend.app.core.logging_config import get_logger
 from backend.app.models.lead import Lead
-from backend.app.schemas.lead import LeadCreate
+from backend.app.schemas.lead import EmailApprovalRequest, LeadCreate
 from backend.app.services.ai_service import (
     AIAnalysisError,
     LeadAnalyzerFn,
@@ -19,6 +19,7 @@ from backend.app.services.email_service import (
     EmailDeliveryError,
     EmailSenderFn,
     generate_acknowledgement_email,
+    sanitize_header_value,
 )
 from backend.app.services.lead_service import (
     create_lead,
@@ -28,6 +29,7 @@ from backend.app.services.lead_service import (
     mark_email_sent,
     mark_lead_analyzing,
     mark_lead_manual_review,
+    record_human_approval_draft,
     save_generated_email,
     save_lead_analysis,
 )
@@ -134,5 +136,94 @@ def process_lead_submission(
                 lead.id,
                 attempt,
             )
+
+    return lead
+
+
+def approve_lead_email(
+    db: Session,
+    lead: Lead,
+    approval: EmailApprovalRequest,
+    email_sender: EmailSenderFn,
+) -> Lead:
+    """Apply human-reviewed email edits and optionally send via SMTP."""
+    if lead.email_status == EmailStatus.SENDING.value:
+        raise EmailDeliveryError(
+            "Cannot approve or send while email delivery is in uncertain SENDING state."
+        )
+    if lead.email_status == EmailStatus.SENT.value:
+        raise EmailDeliveryError("Email has already been sent for this lead.")
+
+    raw_subject = approval.subject if approval.subject is not None else (lead.email_subject or "")
+    raw_body = approval.body if approval.body is not None else (lead.email_body or "")
+
+    clean_subject = sanitize_header_value(raw_subject, "subject")
+    if not raw_body.strip():
+        raise EmailDeliveryError("Email failed: body cannot be empty.")
+
+    lead = record_human_approval_draft(db, lead, clean_subject, raw_body)
+
+    if not approval.send_immediately:
+        return lead
+
+    lead = mark_email_sending(db, lead)
+    try:
+        email_sender(lead.email, clean_subject, raw_body)
+    except EmailDeliveryError as exc:
+        return mark_email_failed(db, lead, exc.user_message)
+    return mark_email_sent(db, lead)
+
+
+def retry_lead_processing(
+    db: Session,
+    lead: Lead,
+    analyzer: LeadAnalyzerFn,
+    email_sender: EmailSenderFn,
+    app_settings: Settings = default_settings,
+    sleep_fn: SleepFn = time.sleep,
+) -> Lead:
+    """Safely retry failed AI analysis (MANUAL_REVIEW) or failed email delivery (FAILED)."""
+    if lead.email_status == EmailStatus.SENDING.value:
+        raise EmailDeliveryError(
+            "Lead email is in uncertain SENDING state; manual reconciliation is required before retrying."
+        )
+
+    if lead.processing_status == ProcessingStatus.MANUAL_REVIEW.value:
+        lead = mark_lead_analyzing(db, lead)
+        try:
+            analysis, retries = run_ai_with_retries(
+                analyzer=analyzer,
+                company_name=lead.company_name,
+                service_required=lead.service_required,
+                enquiry_description=lead.enquiry_description,
+                app_settings=app_settings,
+                sleep_fn=sleep_fn,
+                lead_id=lead.id,
+            )
+            lead = save_lead_analysis(db, lead, analysis, retry_count=lead.retry_count + retries)
+        except AIAnalysisError as exc:
+            lead = mark_lead_manual_review(
+                db,
+                lead,
+                exc.user_message,
+                retry_count=lead.retry_count + exc.retry_count,
+            )
+
+        generated = generate_acknowledgement_email(lead, app_settings=app_settings)
+        lead = save_generated_email(db, lead, generated.subject, generated.body)
+        if lead.email_status != EmailStatus.SENT.value:
+            lead = mark_email_draft(db, lead)
+        return lead
+
+    if lead.email_status == EmailStatus.FAILED.value:
+        if not lead.email_subject or not lead.email_body:
+            generated = generate_acknowledgement_email(lead, app_settings=app_settings)
+            lead = save_generated_email(db, lead, generated.subject, generated.body)
+        lead = mark_email_sending(db, lead)
+        try:
+            email_sender(lead.email, lead.email_subject or "", lead.email_body or "")
+        except EmailDeliveryError as exc:
+            return mark_email_failed(db, lead, exc.user_message)
+        return mark_email_sent(db, lead)
 
     return lead

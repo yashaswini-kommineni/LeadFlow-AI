@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from backend.app.api.leads import router as leads_router
@@ -28,12 +29,25 @@ app = FastAPI(
     description=(
         "AI-Powered Business Lead Management & Automated Follow-up System. "
         "Provides lead capture, validation, SQLite persistence, Gemini AI analysis, "
-        "email draft/SMTP delivery, bounded retries, and structured logging."
+        "email draft/SMTP delivery, bounded retries, follow-up reminders, and human approval."
     ),
-    version="0.5.0",
+    version="0.6.0",
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan,
+)
+
+allowed_origins = [
+    origin.strip()
+    for origin in settings.cors_origins.split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allowed_origins,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 

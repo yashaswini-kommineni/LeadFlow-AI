@@ -228,6 +228,8 @@ def mark_email_draft(db: Session, lead: Lead, note: str | None = None) -> Lead:
     try:
         lead.email_status = EmailStatus.DRAFT.value
         lead.email_error = note
+        # Flag non-spam drafts for human follow-up / approval
+        lead.follow_up_needed = lead.lead_category != "Spam or Irrelevant"
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -269,6 +271,7 @@ def mark_email_sent(db: Session, lead: Lead) -> Lead:
     try:
         lead.email_status = EmailStatus.SENT.value
         lead.email_error = None
+        lead.follow_up_needed = False
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -295,6 +298,7 @@ def mark_email_failed(db: Session, lead: Lead, error_message: str) -> Lead:
     try:
         lead.email_status = EmailStatus.FAILED.value
         lead.email_error = error_message
+        lead.follow_up_needed = True
         db.add(
             EmailAttempt(
                 lead_id=lead.id,
@@ -315,13 +319,95 @@ def mark_email_failed(db: Session, lead: Lead, error_message: str) -> Lead:
         ) from exc
 
 
-def get_leads(db: Session, limit: int = 20, offset: int = 0) -> tuple[list[Lead], int]:
-    """Return a paginated list of leads ordered newest-first, plus total count."""
+def record_human_approval_draft(db: Session, lead: Lead, subject: str, body: str) -> Lead:
+    """Persist human-reviewed email edits and record an approval audit entry."""
     try:
-        total = db.scalar(select(func.count()).select_from(Lead)) or 0
+        lead.email_subject = subject
+        lead.email_body = body
+        lead.email_error = None
+        db.add(
+            EmailAttempt(
+                lead_id=lead.id,
+                delivery_mode="human_approval",
+                outcome="APPROVED",
+                error_message=None,
+            )
+        )
+        db.commit()
+        db.refresh(lead)
+        logger.info("lead_id=%s stage=human_approval event=draft_approved", lead.id)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("lead_id=%s stage=human_approval event=database_failure", lead.id)
+        raise DatabaseOperationError(
+            f"Unable to save approved email edits for lead {lead.id}."
+        ) from exc
+
+
+def update_follow_up_status(db: Session, lead: Lead, follow_up_needed: bool) -> Lead:
+    """Update the follow_up_needed reminder flag for a lead."""
+    try:
+        lead.follow_up_needed = follow_up_needed
+        db.commit()
+        db.refresh(lead)
+        logger.info(
+            "lead_id=%s stage=follow_up event=updated follow_up_needed=%s",
+            lead.id,
+            follow_up_needed,
+        )
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.error("lead_id=%s stage=follow_up event=database_failure", lead.id)
+        raise DatabaseOperationError(
+            f"Unable to update follow-up status for lead {lead.id}."
+        ) from exc
+
+
+def get_leads(
+    db: Session,
+    limit: int = 20,
+    offset: int = 0,
+    priority: str | None = None,
+    email_status: str | None = None,
+    processing_status: str | None = None,
+    follow_up_needed: bool | None = None,
+    search: str | None = None,
+) -> tuple[list[Lead], int]:
+    """Return a filtered, paginated list of leads ordered newest-first, plus total count."""
+    try:
+        stmt = select(Lead)
+        count_stmt = select(func.count()).select_from(Lead)
+
+        filters = []
+        if priority:
+            filters.append(Lead.priority == priority)
+        if email_status:
+            filters.append(Lead.email_status == email_status)
+        if processing_status:
+            filters.append(Lead.processing_status == processing_status)
+        if follow_up_needed is not None:
+            filters.append(Lead.follow_up_needed == follow_up_needed)
+        if search and search.strip():
+            pattern = f"%{search.strip()}%"
+            filters.append(
+                or_(
+                    Lead.customer_name.ilike(pattern),
+                    Lead.company_name.ilike(pattern),
+                    Lead.email.ilike(pattern),
+                    Lead.enquiry_description.ilike(pattern),
+                )
+            )
+
+        if filters:
+            stmt = stmt.where(*filters)
+            count_stmt = count_stmt.where(*filters)
+
+        total = db.scalar(count_stmt) or 0
         items = list(
             db.scalars(
-                select(Lead).order_by(Lead.id.desc()).offset(offset).limit(limit)
+                stmt.order_by(Lead.id.desc()).offset(offset).limit(limit)
             ).all()
         )
         return items, total
@@ -329,6 +415,23 @@ def get_leads(db: Session, limit: int = 20, offset: int = 0) -> tuple[list[Lead]
         logger.error("stage=retrieval event=database_failure")
         raise DatabaseOperationError(
             "Unable to retrieve leads due to a database error. Please retry."
+        ) from exc
+
+
+def get_follow_up_leads(db: Session) -> list[Lead]:
+    """Return all leads currently flagged for follow-up reminders."""
+    try:
+        return list(
+            db.scalars(
+                select(Lead)
+                .where(Lead.follow_up_needed.is_(True))
+                .order_by(Lead.updated_at.asc())
+            ).all()
+        )
+    except SQLAlchemyError as exc:
+        logger.error("stage=follow_up event=database_failure")
+        raise DatabaseOperationError(
+            "Unable to retrieve follow-up leads due to a database error."
         ) from exc
 
 

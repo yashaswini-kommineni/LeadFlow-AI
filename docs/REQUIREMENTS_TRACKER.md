@@ -82,7 +82,7 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 | M5-R3 | Module 5 | Failure at any stage handled deliberately without silent data loss. | Short transactions + `MANUAL_REVIEW` / `FAILED` / `SENDING` uncertain handling. | PDF p.6; `backend/app/services/workflow_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` |
 | M5-R4 | Module 5 | Provide architecture/workflow diagram matching implementation. | Mermaid diagrams in `docs/ARCHITECTURE.md` and `README.md`. | PDF p.6 | IMPLEMENTED | — |
 | M5-AC1 | Module 5 | One submission triggers complete sequence without further action. | End-to-end integration test on `POST /api/leads`. | PDF p.6 | IMPLEMENTED | `tests/test_email_workflow.py` + `docs/WORKFLOW_TEST_EVIDENCE.md` |
-| M5-AC2 | Module 5 | Diagram, README, and actual behaviour are consistent. | Verified in Phase 4; final audit in Phase 7/8. | PDF p.6 | IN_PROGRESS (Verified for backend; frontend pending) | — |
+| M5-AC2 | Module 5 | Diagram, README, and actual behaviour are consistent. | Verified across backend and React frontend; final submission audit in Phase 7/8. | PDF p.6 | IMPLEMENTED | `tests/` + `npm run build` |
 
 ---
 

@@ -54,6 +54,10 @@ class Settings:
     app_env: str = os.getenv("APP_ENV", "development")
     log_level: str = os.getenv("LOG_LEVEL", "INFO")
     log_to_file: bool = _parse_bool(os.getenv("LOG_TO_FILE", "false"), default=False)
+    cors_origins: str = os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173",
+    )
     database_url: str = os.getenv("DATABASE_URL", "sqlite:///./leadflow.db")
     company_name: str = os.getenv("COMPANY_NAME", "NovaTech Services")
     company_email: str = os.getenv("COMPANY_EMAIL", "sales@novatech.example.com")

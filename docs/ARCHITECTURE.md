@@ -1,8 +1,8 @@
 # System Architecture — LeadFlow AI
 
-> **Implementation Status Notice (Updated in Phase 5):**
-> - **IMPLEMENTED (Phases 1–5):** FastAPI app & lifespan DB/logging init (`main.py`), configuration & enums (`core/config.py`, `core/constants.py`, `core/logging_config.py`), SQLite + SQLAlchemy (`core/database.py`), `Lead` & `EmailAttempt` ORM models (`models/lead.py`, `models/email_attempt.py`), Pydantic schemas (`schemas/lead.py`, `schemas/ai.py`), prompt (`prompts/lead_analysis.txt`), Gemini AI service with bounded retries (`services/ai_service.py`), email generation & safe pre-submit SMTP retry (`services/email_service.py`), workflow orchestrator (`services/workflow_service.py`), lead CRUD & interrupted-lead recovery (`services/lead_service.py`), secret scanner (`scripts/check_secrets.py`), and `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/interrupted`, `GET /api/leads/{lead_id}`, `GET /api/leads/{lead_id}/email-attempts` (`api/leads.py`).
-> - **PROPOSED (Phase 6):** Human approval endpoint, follow-up reminders, manual retry endpoint, and React + Vite frontend.
+> **Implementation Status Notice (Updated in Phase 6):**
+> - **IMPLEMENTED (Phases 1–6):** Complete FastAPI backend (CORS, lead capture, validation, SHA-256 duplicate protection, SQLite + SQLAlchemy `Lead` & `EmailAttempt`, Gemini AI analysis with bounded retries, plain-text email generation & SMTP/draft delivery, structured logging, follow-up reminders, human email approval, manual retry) AND React + Vite frontend (`frontend/`).
+> - **PENDING (Phases 7–8):** Final end-to-end audit, submission screenshots, and 3–5 minute demonstration video.
 
 ---
 

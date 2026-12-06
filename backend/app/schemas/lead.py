@@ -81,11 +81,29 @@ class LeadResponse(BaseModel):
     email_status: str
     email_subject: str | None = None
     email_body: str | None = None
+    follow_up_needed: bool = False
     processing_error: str | None = None
     email_error: str | None = None
     retry_count: int
     created_at: datetime
     updated_at: datetime
+
+
+class EmailApprovalRequest(BaseModel):
+    """Payload for human review, editing, and approval of a generated email."""
+
+    subject: str | None = Field(default=None, min_length=1, max_length=255)
+    body: str | None = Field(default=None, min_length=1, max_length=10000)
+    send_immediately: bool = Field(
+        default=False,
+        description="If true, attempt SMTP delivery after saving approved edits.",
+    )
+
+
+class FollowUpUpdateRequest(BaseModel):
+    """Payload for toggling or resolving a lead's follow-up reminder flag."""
+
+    follow_up_needed: bool
 
 
 class EmailAttemptResponse(BaseModel):
