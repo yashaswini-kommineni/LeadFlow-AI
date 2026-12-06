@@ -1,12 +1,20 @@
-"""End-to-end workflow orchestrator connecting validation, DB, AI analysis, and email delivery."""
+"""End-to-end workflow orchestrator connecting validation, DB, AI retries, and email delivery."""
+
+import time
 
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings, settings as default_settings
 from backend.app.core.constants import LeadCategory
+from backend.app.core.logging_config import get_logger
 from backend.app.models.lead import Lead
 from backend.app.schemas.lead import LeadCreate
-from backend.app.services.ai_service import AIAnalysisError, LeadAnalyzerFn
+from backend.app.services.ai_service import (
+    AIAnalysisError,
+    LeadAnalyzerFn,
+    SleepFn,
+    run_ai_with_retries,
+)
 from backend.app.services.email_service import (
     EmailDeliveryError,
     EmailSenderFn,
@@ -24,6 +32,10 @@ from backend.app.services.lead_service import (
     save_lead_analysis,
 )
 
+logger = get_logger("workflow_service")
+
+EMAIL_PRE_SUBMIT_MAX_ATTEMPTS = 2
+
 
 def process_lead_submission(
     db: Session,
@@ -31,36 +43,47 @@ def process_lead_submission(
     analyzer: LeadAnalyzerFn,
     email_sender: EmailSenderFn,
     app_settings: Settings = default_settings,
+    sleep_fn: SleepFn = time.sleep,
 ) -> Lead:
-    """Execute the complete automated lead workflow using short DB transactions.
-
-    Stages:
-    1-3. Input validation (Pydantic), duplicate check, and initial DB commit (PENDING).
-    4-5. Transition to ANALYZING, call Gemini outside DB lock, save ANALYZED or MANUAL_REVIEW.
-    6-7. Generate personalised email, save subject/body, deliver via SMTP or save DRAFT.
-    8.   Record final email_status and EmailAttempt history, return persisted Lead.
-    """
+    """Execute the complete automated lead workflow using short DB transactions."""
     # Stages 1-3: Duplicate detection & initial persistence
     lead = create_lead(db, payload)
 
-    # Stages 4-5: AI Analysis (short transaction before/after network call)
+    # Stages 4-5: AI Analysis with bounded retries for transient errors only
     lead = mark_lead_analyzing(db, lead)
+    logger.info("lead_id=%s stage=ai_analysis event=started", lead.id)
     try:
-        analysis = analyzer(
-            lead.company_name,
-            lead.service_required,
-            lead.enquiry_description,
+        analysis, retry_count = run_ai_with_retries(
+            analyzer=analyzer,
+            company_name=lead.company_name,
+            service_required=lead.service_required,
+            enquiry_description=lead.enquiry_description,
+            app_settings=app_settings,
+            sleep_fn=sleep_fn,
+            lead_id=lead.id,
         )
     except AIAnalysisError as exc:
-        lead = mark_lead_manual_review(db, lead, exc.user_message)
+        lead = mark_lead_manual_review(
+            db,
+            lead,
+            exc.user_message,
+            retry_count=exc.retry_count,
+        )
     else:
-        lead = save_lead_analysis(db, lead, analysis)
+        lead = save_lead_analysis(db, lead, analysis, retry_count=retry_count)
 
     # Stage 6: Deterministic email generation
     try:
         generated = generate_acknowledgement_email(lead, app_settings=app_settings)
     except EmailDeliveryError as exc:
-        return mark_email_failed(db, lead, exc.user_message)
+        lead = mark_email_failed(db, lead, exc.user_message)
+        logger.info(
+            "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s",
+            lead.id,
+            lead.processing_status,
+            lead.email_status,
+        )
+        return lead
 
     lead = save_generated_email(db, lead, generated.subject, generated.body)
 
@@ -74,13 +97,42 @@ def process_lead_submission(
             if is_spam and mode == "smtp"
             else None
         )
-        return mark_email_draft(db, lead, note=note)
+        lead = mark_email_draft(db, lead, note=note)
+        logger.info(
+            "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s",
+            lead.id,
+            lead.processing_status,
+            lead.email_status,
+        )
+        return lead
 
-    # SMTP mode: mark SENDING before network call, never hold DB lock during SMTP
+    # SMTP mode: mark SENDING before network call; allow at most 1 pre-submit retry
     lead = mark_email_sending(db, lead)
-    try:
-        email_sender(lead.email, generated.subject, generated.body)
-    except EmailDeliveryError as exc:
-        return mark_email_failed(db, lead, exc.user_message)
+    for attempt in range(1, EMAIL_PRE_SUBMIT_MAX_ATTEMPTS + 1):
+        try:
+            email_sender(lead.email, generated.subject, generated.body)
+            lead = mark_email_sent(db, lead)
+            logger.info(
+                "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s",
+                lead.id,
+                lead.processing_status,
+                lead.email_status,
+            )
+            return lead
+        except EmailDeliveryError as exc:
+            lead = mark_email_failed(db, lead, exc.user_message)
+            if not exc.retryable or attempt >= EMAIL_PRE_SUBMIT_MAX_ATTEMPTS:
+                logger.info(
+                    "lead_id=%s stage=workflow event=completed processing_status=%s email_status=%s",
+                    lead.id,
+                    lead.processing_status,
+                    lead.email_status,
+                )
+                return lead
+            logger.warning(
+                "lead_id=%s stage=email_delivery event=pre_submit_retry_scheduled attempt=%s",
+                lead.id,
+                attempt,
+            )
 
-    return mark_email_sent(db, lead)
+    return lead

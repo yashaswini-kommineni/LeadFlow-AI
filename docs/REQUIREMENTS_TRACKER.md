@@ -97,8 +97,8 @@ This matrix maps every mandatory requirement, acceptance criterion, error scenar
 | M6-S5 | Module 6 | Database connection failure (no crash, no false success, no silent drop). | `db.rollback()` + `DatabaseOperationError` -> HTTP `503` with retry message. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_leads.py` (test 14) |
 | M6-S6 | Module 6 | Email delivery failure (recorded in email status; lead & analysis remain stored and retriable). | `email_status="FAILED"` + `email_error` + `EmailAttempt` saved; lead & AI preserved. | PDF p.7; `backend/app/services/email_service.py` | IMPLEMENTED (Mock-verified) | `tests/test_email_workflow.py` |
 | M6-S7 | Module 6 | Duplicate lead submissions (detected using documented rule; duplicate records/emails avoided). | SHA-256 `duplicate_fingerprint` + DB unique constraint + HTTP `409`; skips AI & email. | PDF p.7; `backend/app/services/lead_service.py` | IMPLEMENTED | `tests/test_email_workflow.py` + live check |
-| M6-AC1 | Module 6 | Each scenario tested with evidence (test output, logs, screenshots). | Pytest suite + `screenshots/` evidence. | PDF p.7 | PENDING | — |
-| M6-AC2 | Module 6 | Fallback mechanisms explained clearly and trade-offs understood. | Documented in `README.md` and `docs/ARCHITECTURE.md`. | PDF p.7 | PENDING | — |
+| M6-AC1 | Module 6 | Each scenario tested with evidence (test output, logs, screenshots). | All 7 scenarios verified in Pytest (81 tests) and documented in `docs/RELIABILITY_TEST_EVIDENCE.md`. | PDF p.7; `docs/RELIABILITY_TEST_EVIDENCE.md` | IMPLEMENTED (Automated tests; screenshots in Phase 7/8) | `tests/` + `docs/RELIABILITY_TEST_EVIDENCE.md` |
+| M6-AC2 | Module 6 | Fallback mechanisms explained clearly and trade-offs understood. | Documented in `docs/RELIABILITY_DESIGN.md`, `README.md`, and `docs/PHASE_5_REPORT.md`. | PDF p.7; `docs/RELIABILITY_DESIGN.md` | IMPLEMENTED | — |
 
 ---
 

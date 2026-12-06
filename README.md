@@ -2,9 +2,9 @@
 
 **AI-Powered Business Lead Management & Automated Follow-up System**
 
-> **Current Project Stage:** Phase 4 — Automated Email Generation, SMTP Integration, Draft Mode, Attempt History & Complete Workflow Orchestration.
-> Implemented: End-to-end 8-stage workflow (`POST /api/leads`), `GET /api/leads`, `GET /api/leads/{id}`, `GET /api/leads/{id}/email-attempts`, Gemini AI analysis (`gemini-3.5-flash-lite`), deterministic plain-text email generation, safe `draft` mode (live-verified), Python `smtplib` SMTP integration (mock-verified; live SMTP unverified without credentials), and SQLite persistence (`leads` + `email_attempts`).
-> Planned (not yet implemented): Controlled retry & human approval endpoints (Phases 5–6) and React + Vite frontend (Phase 6).
+> **Current Project Stage:** Phase 5 — Reliability Audit, Bounded Retries, Structured Logging, Interrupted-Lead Inspection & Security Hardening.
+> Implemented: End-to-end 8-stage workflow (`POST /api/leads`), bounded exponential-backoff AI retries (`AI_MAX_ATTEMPTS=3`), safe pre-submit SMTP retry, structured sanitized logging (`leadflow.*`), interrupted-lead inspection (`GET /api/leads/interrupted`), local secret scanner (`scripts/check_secrets.py`), and 81 passing automated tests.
+> Planned (not yet implemented): React + Vite frontend, Lead Dashboard UI, Human Approval Workflow, and Follow-up Reminders (Phase 6).
 
 ---
 
@@ -37,8 +37,19 @@
 | `GET` | `/health` | `200` | Health check |
 | `POST` | `/api/leads` | `201`, `409`, `422`, `503` | Run complete end-to-end lead capture, AI analysis, and email draft/delivery workflow |
 | `GET` | `/api/leads` | `200`, `503` | Paginated list of stored leads |
+| `GET` | `/api/leads/interrupted` | `200`, `503` | Identify stale leads in `PENDING`, `ANALYZING`, or `SENDING` for manual reconciliation |
 | `GET` | `/api/leads/{id}` | `200`, `404`, `503` | Retrieve a single lead by ID |
 | `GET` | `/api/leads/{id}/email-attempts` | `200`, `404`, `503` | Retrieve chronological email attempt history for a lead |
+
+---
+
+## Security & Credential Rules
+
+- **Real credentials belong ONLY in `.env`** (ignored by Git). Never place real API keys or SMTP passwords in `.env.example`, source code, tests, or logs.
+- Run the local secret scanner before committing:
+  ```powershell
+  .\.venv\Scripts\python.exe scripts/check_secrets.py
+  ```
 
 ---
 

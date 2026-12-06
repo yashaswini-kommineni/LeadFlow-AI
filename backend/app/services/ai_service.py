@@ -1,9 +1,9 @@
-"""Gemini AI lead analysis service with strict validation and failure handling."""
+"""Gemini AI lead analysis service with strict validation, retries, and failure handling."""
 
 from collections.abc import Callable
 import json
-import logging
 from pathlib import Path
+import time
 
 from google import genai
 from google.genai import errors as genai_errors
@@ -11,21 +11,30 @@ from google.genai import types
 from pydantic import ValidationError
 
 from backend.app.core.config import Settings, settings as default_settings
+from backend.app.core.logging_config import get_logger
 from backend.app.schemas.ai import AIAnalysis
 
-logger = logging.getLogger(__name__)
+logger = get_logger("ai_service")
 
 PROMPT_FILE_PATH = Path(__file__).resolve().parent.parent / "prompts" / "lead_analysis.txt"
 
 LeadAnalyzerFn = Callable[[str, str, str], AIAnalysis]
+SleepFn = Callable[[float], None]
 
 
 class AIAnalysisError(Exception):
     """Sanitized exception raised when AI lead analysis fails or returns invalid data."""
 
-    def __init__(self, user_message: str) -> None:
+    def __init__(
+        self,
+        user_message: str,
+        retryable: bool = False,
+        retry_count: int = 0,
+    ) -> None:
         super().__init__(user_message)
         self.user_message = user_message
+        self.retryable = retryable
+        self.retry_count = retry_count
 
 
 def load_analysis_prompt(prompt_path: Path = PROMPT_FILE_PATH) -> str:
@@ -59,18 +68,19 @@ def build_user_content(
 def validate_ai_json(raw_text: str | None) -> AIAnalysis:
     """Parse and independently validate raw AI JSON output using Pydantic."""
     if not isinstance(raw_text, str) or not raw_text.strip():
-        raise AIAnalysisError("AI analysis failed: empty response from model.")
+        raise AIAnalysisError("AI analysis failed: empty response from model.", retryable=False)
 
     try:
         parsed = json.loads(raw_text)
     except json.JSONDecodeError as exc:
-        raise AIAnalysisError("AI analysis failed: malformed JSON response.") from exc
+        raise AIAnalysisError("AI analysis failed: malformed JSON response.", retryable=False) from exc
 
     try:
         return AIAnalysis.model_validate(parsed)
     except ValidationError as exc:
         raise AIAnalysisError(
-            "AI analysis failed: response did not match the required schema."
+            "AI analysis failed: response did not match the required schema.",
+            retryable=False,
         ) from exc
 
 
@@ -96,7 +106,7 @@ def _check_response_completeness(response: object) -> None:
     """Reject blocked or incomplete Gemini responses before parsing text."""
     candidates = getattr(response, "candidates", None)
     if candidates is not None and len(candidates) == 0:
-        raise AIAnalysisError("AI analysis failed: model returned no candidates.")
+        raise AIAnalysisError("AI analysis failed: model returned no candidates.", retryable=False)
 
     if candidates:
         finish_reason = getattr(candidates[0], "finish_reason", None)
@@ -104,24 +114,25 @@ def _check_response_completeness(response: object) -> None:
             reason_str = str(finish_reason).upper()
             if "STOP" not in reason_str:
                 raise AIAnalysisError(
-                    "AI analysis failed: model response was blocked or incomplete."
+                    "AI analysis failed: model response was blocked or incomplete.",
+                    retryable=False,
                 )
 
 
 def _map_api_error(exc: genai_errors.APIError) -> AIAnalysisError:
-    """Map Google Gen AI SDK APIError status codes to sanitized messages."""
+    """Map Google Gen AI SDK APIError status codes to sanitized, retry-classified errors."""
     code = getattr(exc, "code", None)
     if code in (401, 403):
-        return AIAnalysisError("AI analysis failed: provider authentication error.")
+        return AIAnalysisError("AI analysis failed: provider authentication error.", retryable=False)
     if code in (400, 404):
-        return AIAnalysisError("AI analysis failed: invalid model or request configuration.")
+        return AIAnalysisError("AI analysis failed: invalid model or request configuration.", retryable=False)
     if code == 429:
-        return AIAnalysisError("AI analysis failed: provider rate limit exceeded.")
+        return AIAnalysisError("AI analysis failed: provider rate limit exceeded.", retryable=True)
     if code in (408, 504):
-        return AIAnalysisError("AI analysis failed: request timed out.")
+        return AIAnalysisError("AI analysis failed: request timed out.", retryable=True)
     if code in (500, 502, 503):
-        return AIAnalysisError("AI analysis failed: provider service unavailable.")
-    return AIAnalysisError("AI analysis failed: provider returned an error.")
+        return AIAnalysisError("AI analysis failed: provider service unavailable.", retryable=True)
+    return AIAnalysisError("AI analysis failed: provider returned an error.", retryable=False)
 
 
 def analyze_lead_with_gemini(
@@ -132,15 +143,15 @@ def analyze_lead_with_gemini(
 ) -> AIAnalysis:
     """Call Google Gemini using the official google-genai SDK and return validated AIAnalysis."""
     if app_settings.ai_provider.strip().lower() != "gemini":
-        raise AIAnalysisError("AI analysis failed: unsupported AI provider configuration.")
+        raise AIAnalysisError("AI analysis failed: unsupported AI provider configuration.", retryable=False)
 
     api_key = app_settings.gemini_api_key.strip()
     if not api_key or api_key == "your_gemini_api_key_here":
-        raise AIAnalysisError("AI analysis failed: missing Gemini API key configuration.")
+        raise AIAnalysisError("AI analysis failed: missing Gemini API key configuration.", retryable=False)
 
     model_name = app_settings.gemini_model.strip()
     if not model_name:
-        raise AIAnalysisError("AI analysis failed: missing Gemini model configuration.")
+        raise AIAnalysisError("AI analysis failed: missing Gemini model configuration.", retryable=False)
 
     system_prompt = load_analysis_prompt()
     user_content = build_user_content(company_name, service_required, enquiry_description)
@@ -169,20 +180,70 @@ def analyze_lead_with_gemini(
         raise _map_api_error(exc) from exc
     except TimeoutError as exc:
         logger.warning("Gemini request timed out.")
-        raise AIAnalysisError("AI analysis failed: request timed out.") from exc
+        raise AIAnalysisError("AI analysis failed: request timed out.", retryable=True) from exc
     except (ConnectionError, OSError) as exc:
         logger.warning("Network error while calling Gemini.")
-        raise AIAnalysisError("AI analysis failed: network connection error.") from exc
+        raise AIAnalysisError("AI analysis failed: network connection error.", retryable=True) from exc
     except Exception as exc:
         exc_name = type(exc).__name__.lower()
         if "timeout" in exc_name:
             logger.warning("Gemini HTTP client timed out (%s).", type(exc).__name__)
-            raise AIAnalysisError("AI analysis failed: request timed out.") from exc
+            raise AIAnalysisError("AI analysis failed: request timed out.", retryable=True) from exc
         logger.warning("Unexpected Gemini client failure (%s).", type(exc).__name__)
-        raise AIAnalysisError("AI analysis failed: provider service error.") from exc
+        raise AIAnalysisError("AI analysis failed: provider service error.", retryable=False) from exc
 
     _check_response_completeness(response)
     return validate_ai_json(getattr(response, "text", None))
+
+
+def run_ai_with_retries(
+    analyzer: LeadAnalyzerFn,
+    company_name: str,
+    service_required: str,
+    enquiry_description: str,
+    app_settings: Settings = default_settings,
+    sleep_fn: SleepFn = time.sleep,
+    lead_id: int | None = None,
+) -> tuple[AIAnalysis, int]:
+    """Execute AI analysis with bounded exponential backoff for transient errors only.
+
+    Returns (validated AIAnalysis, retry_count) where retry_count is the number of
+    retries performed (0 if succeeded on the first attempt).
+    """
+    max_attempts = max(1, app_settings.ai_max_attempts)
+    base_delay = max(0.0, app_settings.ai_retry_base_delay_seconds)
+    max_delay = max(base_delay, app_settings.ai_retry_max_delay_seconds)
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            analysis = analyzer(company_name, service_required, enquiry_description)
+            return analysis, attempt - 1
+        except AIAnalysisError as exc:
+            retries_done = attempt - 1
+            if not exc.retryable or attempt >= max_attempts:
+                if exc.retryable and attempt >= max_attempts and max_attempts > 1:
+                    logger.error(
+                        "lead_id=%s stage=ai_analysis event=retries_exhausted attempts=%s",
+                        lead_id,
+                        attempt,
+                    )
+                raise AIAnalysisError(
+                    exc.user_message,
+                    retryable=exc.retryable,
+                    retry_count=retries_done,
+                ) from exc
+
+            delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+            logger.warning(
+                "lead_id=%s stage=ai_analysis event=retry_scheduled attempt=%s next_delay_s=%.2f",
+                lead_id,
+                attempt,
+                delay,
+            )
+            if delay > 0:
+                sleep_fn(delay)
+
+    raise AIAnalysisError("AI analysis failed.", retryable=False, retry_count=max_attempts - 1)
 
 
 def get_lead_analyzer() -> LeadAnalyzerFn:

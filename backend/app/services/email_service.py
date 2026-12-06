@@ -3,14 +3,14 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from email.message import EmailMessage
-import logging
 import smtplib
 
 from backend.app.core.config import Settings, settings as default_settings
 from backend.app.core.constants import LeadCategory, LeadPriority, ProcessingStatus
+from backend.app.core.logging_config import get_logger
 from backend.app.models.lead import Lead
 
-logger = logging.getLogger(__name__)
+logger = get_logger("email_service")
 
 EmailSenderFn = Callable[[str, str, str], None]
 
@@ -24,9 +24,10 @@ _PLACEHOLDER_VALUES = {
 class EmailDeliveryError(Exception):
     """Sanitized exception raised when email validation or SMTP delivery fails."""
 
-    def __init__(self, user_message: str) -> None:
+    def __init__(self, user_message: str, retryable: bool = False) -> None:
         super().__init__(user_message)
         self.user_message = user_message
+        self.retryable = retryable
 
 
 @dataclass(frozen=True)
@@ -40,10 +41,11 @@ class GeneratedEmail:
 def sanitize_header_value(value: str, field_name: str) -> str:
     """Reject CR, LF, and NUL characters to prevent email header injection."""
     if not isinstance(value, str) or not value.strip():
-        raise EmailDeliveryError(f"Email failed: invalid or empty {field_name}.")
+        raise EmailDeliveryError(f"Email failed: invalid or empty {field_name}.", retryable=False)
     if any(ch in value for ch in ("\r", "\n", "\x00")):
         raise EmailDeliveryError(
-            f"Email failed: unsafe control characters detected in {field_name}."
+            f"Email failed: unsafe control characters detected in {field_name}.",
+            retryable=False,
         )
     return " ".join(value.strip().split())
 
@@ -110,7 +112,6 @@ def generate_acknowledgement_email(
         max_len=100,
     )
 
-    # Neutral internal-review draft for Spam or Irrelevant enquiries
     if lead.lead_category == LeadCategory.SPAM_OR_IRRELEVANT.value:
         subject = sanitize_header_value(
             f"[Draft - Manual Review] Enquiry from {customer_name}",
@@ -130,7 +131,6 @@ def generate_acknowledgement_email(
         "subject",
     )
 
-    # Safe fallback when AI analysis failed (MANUAL_REVIEW)
     if lead.processing_status == ProcessingStatus.MANUAL_REVIEW.value or not lead.summary:
         enquiry_excerpt = _safe_inline_text(lead.enquiry_description, max_len=200)
         body = (
@@ -145,7 +145,6 @@ def generate_acknowledgement_email(
         )
         return GeneratedEmail(subject=subject, body=body)
 
-    # Standard personalised email using validated AI analysis
     summary_ref = _safe_inline_text(lead.summary, max_len=300)
     requirements = lead.primary_requirements or []
     req_block = ""
@@ -173,18 +172,20 @@ def generate_acknowledgement_email(
 def _validate_smtp_settings(app_settings: Settings) -> None:
     """Ensure required SMTP settings are present before attempting network delivery."""
     if not app_settings.smtp_host.strip():
-        raise EmailDeliveryError("SMTP delivery failed: missing SMTP_HOST configuration.")
+        raise EmailDeliveryError("SMTP delivery failed: missing SMTP_HOST configuration.", retryable=False)
     if app_settings.smtp_port <= 0 or app_settings.smtp_port > 65535:
-        raise EmailDeliveryError("SMTP delivery failed: invalid SMTP_PORT configuration.")
+        raise EmailDeliveryError("SMTP delivery failed: invalid SMTP_PORT configuration.", retryable=False)
     if app_settings.smtp_use_tls and app_settings.smtp_use_ssl:
         raise EmailDeliveryError(
-            "SMTP delivery failed: SMTP_USE_TLS and SMTP_USE_SSL cannot both be enabled."
+            "SMTP delivery failed: SMTP_USE_TLS and SMTP_USE_SSL cannot both be enabled.",
+            retryable=False,
         )
     username = app_settings.smtp_username.strip()
     password = app_settings.smtp_password.strip()
     if username in _PLACEHOLDER_VALUES or password in _PLACEHOLDER_VALUES:
         raise EmailDeliveryError(
-            "SMTP delivery failed: missing or placeholder SMTP credentials."
+            "SMTP delivery failed: missing or placeholder SMTP credentials.",
+            retryable=False,
         )
 
 
@@ -194,7 +195,11 @@ def send_email_via_smtp(
     body: str,
     app_settings: Settings = default_settings,
 ) -> None:
-    """Send a plain-text email using Python smtplib and EmailMessage."""
+    """Send a plain-text email using Python smtplib and EmailMessage.
+
+    Tracks whether message submission started so pre-submit transient failures can
+    be distinguished from ambiguous post-submit interruptions.
+    """
     _validate_smtp_settings(app_settings)
 
     clean_recipient = sanitize_header_value(recipient_email, "recipient_email")
@@ -211,11 +216,13 @@ def send_email_via_smtp(
     timeout = app_settings.smtp_timeout_seconds
     host = app_settings.smtp_host.strip()
     port = app_settings.smtp_port
+    submitted = False
 
     try:
         if app_settings.smtp_use_ssl:
             with smtplib.SMTP_SSL(host, port, timeout=timeout) as server:
                 server.login(app_settings.smtp_username.strip(), app_settings.smtp_password)
+                submitted = True
                 server.send_message(msg)
         else:
             with smtplib.SMTP(host, port, timeout=timeout) as server:
@@ -224,25 +231,38 @@ def send_email_via_smtp(
                     server.starttls()
                     server.ehlo()
                 server.login(app_settings.smtp_username.strip(), app_settings.smtp_password)
+                submitted = True
                 server.send_message(msg)
     except smtplib.SMTPAuthenticationError as exc:
-        logger.warning("SMTP authentication failed.")
-        raise EmailDeliveryError("SMTP delivery failed: authentication error.") from exc
+        logger.warning("stage=smtp event=auth_failed")
+        raise EmailDeliveryError("SMTP delivery failed: authentication error.", retryable=False) from exc
     except smtplib.SMTPRecipientsRefused as exc:
-        logger.warning("SMTP recipient refused.")
-        raise EmailDeliveryError("SMTP delivery failed: recipient address was refused.") from exc
+        logger.warning("stage=smtp event=recipient_refused")
+        raise EmailDeliveryError("SMTP delivery failed: recipient address was refused.", retryable=False) from exc
     except smtplib.SMTPConnectError as exc:
-        logger.warning("SMTP connection failed.")
-        raise EmailDeliveryError("SMTP delivery failed: unable to connect to SMTP server.") from exc
+        logger.warning("stage=smtp event=connect_failed_pre_submit")
+        raise EmailDeliveryError("SMTP delivery failed: unable to connect to SMTP server.", retryable=True) from exc
     except smtplib.SMTPException as exc:
-        logger.warning("SMTP server error (%s).", type(exc).__name__)
-        raise EmailDeliveryError("SMTP delivery failed: server rejected the message.") from exc
+        logger.warning("stage=smtp event=server_error type=%s submitted=%s", type(exc).__name__, submitted)
+        raise EmailDeliveryError("SMTP delivery failed: server rejected the message.", retryable=False) from exc
     except TimeoutError as exc:
-        logger.warning("SMTP connection timed out.")
-        raise EmailDeliveryError("SMTP delivery failed: connection timed out.") from exc
+        if submitted:
+            logger.error("stage=smtp event=timeout_post_submit outcome=uncertain")
+            raise EmailDeliveryError(
+                "SMTP delivery failed: connection timed out after submission; delivery outcome is uncertain.",
+                retryable=False,
+            ) from exc
+        logger.warning("stage=smtp event=timeout_pre_submit")
+        raise EmailDeliveryError("SMTP delivery failed: connection timed out.", retryable=True) from exc
     except OSError as exc:
-        logger.warning("SMTP network error (%s).", type(exc).__name__)
-        raise EmailDeliveryError("SMTP delivery failed: network connection error.") from exc
+        if submitted:
+            logger.error("stage=smtp event=network_error_post_submit outcome=uncertain")
+            raise EmailDeliveryError(
+                "SMTP delivery failed: network interrupted after submission; delivery outcome is uncertain.",
+                retryable=False,
+            ) from exc
+        logger.warning("stage=smtp event=network_error_pre_submit")
+        raise EmailDeliveryError("SMTP delivery failed: network connection error.", retryable=True) from exc
 
 
 def get_email_sender() -> EmailSenderFn:

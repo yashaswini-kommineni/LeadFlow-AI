@@ -1,17 +1,21 @@
 """Service layer for lead persistence, duplicate detection, status updates, and retrieval."""
 
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.constants import EmailStatus, ProcessingStatus
+from backend.app.core.logging_config import get_logger
 from backend.app.models.email_attempt import EmailAttempt
 from backend.app.models.lead import Lead
 from backend.app.schemas.ai import AIAnalysis
 from backend.app.schemas.lead import LeadCreate
+
+logger = get_logger("lead_service")
 
 
 class DuplicateLeadError(Exception):
@@ -90,9 +94,11 @@ def create_lead(db: Session, payload: LeadCreate) -> Lead:
             select(Lead.id).where(Lead.duplicate_fingerprint == fingerprint)
         )
     except SQLAlchemyError as exc:
+        logger.error("stage=duplicate_check event=database_failure")
         raise DatabaseOperationError() from exc
 
     if existing_id is not None:
+        logger.info("stage=duplicate_check event=duplicate_detected existing_lead_id=%s", existing_id)
         raise DuplicateLeadError(
             "A matching enquiry from this customer has already been submitted."
         )
@@ -113,16 +119,20 @@ def create_lead(db: Session, payload: LeadCreate) -> Lead:
         db.add(lead)
         db.commit()
         db.refresh(lead)
+        logger.info("lead_id=%s stage=persistence event=lead_created status=PENDING", lead.id)
         return lead
     except IntegrityError as exc:
         db.rollback()
         if _is_duplicate_fingerprint_integrity_error(db, fingerprint, exc):
+            logger.info("stage=persistence event=duplicate_constraint_triggered")
             raise DuplicateLeadError(
                 "A matching enquiry from this customer has already been submitted."
             ) from exc
+        logger.error("stage=persistence event=integrity_error")
         raise DatabaseOperationError() from exc
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("stage=persistence event=database_failure")
         raise DatabaseOperationError() from exc
 
 
@@ -135,12 +145,13 @@ def mark_lead_analyzing(db: Session, lead: Lead) -> Lead:
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=ai_analysis event=database_failure_before_ai", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but updating status to ANALYZING failed."
         ) from exc
 
 
-def save_lead_analysis(db: Session, lead: Lead, analysis: AIAnalysis) -> Lead:
+def save_lead_analysis(db: Session, lead: Lead, analysis: AIAnalysis, retry_count: int = 0) -> Lead:
     """Persist validated AI analysis fields and mark the lead as ANALYZED."""
     try:
         lead.requested_service = analysis.requested_service.value
@@ -151,26 +162,45 @@ def save_lead_analysis(db: Session, lead: Lead, analysis: AIAnalysis) -> Lead:
         lead.summary = analysis.summary
         lead.processing_status = ProcessingStatus.ANALYZED.value
         lead.processing_error = None
+        lead.retry_count = retry_count
         db.commit()
         db.refresh(lead)
+        logger.info(
+            "lead_id=%s stage=ai_analysis event=completed status=ANALYZED retry_count=%s",
+            lead.id,
+            retry_count,
+        )
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=ai_analysis event=database_failure_after_ai", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but persisting AI analysis failed. Please review or retry."
         ) from exc
 
 
-def mark_lead_manual_review(db: Session, lead: Lead, error_message: str) -> Lead:
+def mark_lead_manual_review(
+    db: Session,
+    lead: Lead,
+    error_message: str,
+    retry_count: int = 0,
+) -> Lead:
     """Flag a committed lead for MANUAL_REVIEW without storing unvalidated AI fields."""
     try:
         lead.processing_status = ProcessingStatus.MANUAL_REVIEW.value
         lead.processing_error = error_message
+        lead.retry_count = retry_count
         db.commit()
         db.refresh(lead)
+        logger.warning(
+            "lead_id=%s stage=ai_analysis event=manual_review_required retry_count=%s",
+            lead.id,
+            retry_count,
+        )
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=ai_analysis event=database_failure_manual_review", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but recording the AI fallback status failed."
         ) from exc
@@ -183,9 +213,11 @@ def save_generated_email(db: Session, lead: Lead, subject: str, body: str) -> Le
         lead.email_body = body
         db.commit()
         db.refresh(lead)
+        logger.info("lead_id=%s stage=email_generation event=email_generated", lead.id)
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=email_generation event=database_failure", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but storing the generated email failed."
         ) from exc
@@ -206,9 +238,11 @@ def mark_email_draft(db: Session, lead: Lead, note: str | None = None) -> Lead:
         )
         db.commit()
         db.refresh(lead)
+        logger.info("lead_id=%s stage=email_delivery event=draft_saved", lead.id)
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=email_delivery event=database_failure_draft", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but recording the email draft failed."
         ) from exc
@@ -220,9 +254,11 @@ def mark_email_sending(db: Session, lead: Lead) -> Lead:
         lead.email_status = EmailStatus.SENDING.value
         db.commit()
         db.refresh(lead)
+        logger.info("lead_id=%s stage=email_delivery event=smtp_attempt_started", lead.id)
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=email_delivery event=database_failure_before_smtp", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but updating email status to SENDING failed before SMTP delivery."
         ) from exc
@@ -243,9 +279,11 @@ def mark_email_sent(db: Session, lead: Lead) -> Lead:
         )
         db.commit()
         db.refresh(lead)
+        logger.info("lead_id=%s stage=email_delivery event=smtp_attempt_result outcome=SENT", lead.id)
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=email_delivery event=database_failure_after_smtp outcome=UNCERTAIN", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved and SMTP accepted the email, but recording the final SENT status failed. "
             "Delivery outcome is uncertain; please reconcile manually before retrying."
@@ -267,9 +305,11 @@ def mark_email_failed(db: Session, lead: Lead, error_message: str) -> Lead:
         )
         db.commit()
         db.refresh(lead)
+        logger.warning("lead_id=%s stage=email_delivery event=smtp_attempt_result outcome=FAILED", lead.id)
         return lead
     except SQLAlchemyError as exc:
         db.rollback()
+        logger.error("lead_id=%s stage=email_delivery event=database_failure_recording_failed", lead.id)
         raise DatabaseOperationError(
             f"Lead {lead.id} was saved, but recording the failed email attempt failed."
         ) from exc
@@ -286,6 +326,7 @@ def get_leads(db: Session, limit: int = 20, offset: int = 0) -> tuple[list[Lead]
         )
         return items, total
     except SQLAlchemyError as exc:
+        logger.error("stage=retrieval event=database_failure")
         raise DatabaseOperationError(
             "Unable to retrieve leads due to a database error. Please retry."
         ) from exc
@@ -296,6 +337,7 @@ def get_lead_by_id(db: Session, lead_id: int) -> Lead | None:
     try:
         return db.get(Lead, lead_id)
     except SQLAlchemyError as exc:
+        logger.error("lead_id=%s stage=retrieval event=database_failure", lead_id)
         raise DatabaseOperationError(
             "Unable to retrieve lead due to a database error. Please retry."
         ) from exc
@@ -312,6 +354,33 @@ def get_email_attempts_for_lead(db: Session, lead_id: int) -> list[EmailAttempt]
             ).all()
         )
     except SQLAlchemyError as exc:
+        logger.error("lead_id=%s stage=email_attempts event=database_failure", lead_id)
         raise DatabaseOperationError(
             "Unable to retrieve email attempt history due to a database error. Please retry."
+        ) from exc
+
+
+def find_interrupted_leads(db: Session, stale_after_minutes: int = 10) -> list[Lead]:
+    """Identify leads stuck in PENDING, ANALYZING, or SENDING past the stale threshold."""
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=stale_after_minutes)
+    try:
+        return list(
+            db.scalars(
+                select(Lead)
+                .where(
+                    or_(
+                        Lead.processing_status.in_(
+                            [ProcessingStatus.PENDING.value, ProcessingStatus.ANALYZING.value]
+                        ),
+                        Lead.email_status == EmailStatus.SENDING.value,
+                    ),
+                    Lead.updated_at <= cutoff,
+                )
+                .order_by(Lead.updated_at.asc())
+            ).all()
+        )
+    except SQLAlchemyError as exc:
+        logger.error("stage=recovery_inspection event=database_failure")
+        raise DatabaseOperationError(
+            "Unable to inspect interrupted leads due to a database error."
         ) from exc

@@ -1,5 +1,7 @@
 """FastAPI routes for lead submission, end-to-end workflow execution, and lead retrieval."""
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
@@ -11,11 +13,12 @@ from backend.app.schemas.lead import (
     LeadListResponse,
     LeadResponse,
 )
-from backend.app.services.ai_service import LeadAnalyzerFn, get_lead_analyzer
+from backend.app.services.ai_service import LeadAnalyzerFn, SleepFn, get_lead_analyzer
 from backend.app.services.email_service import EmailSenderFn, get_email_sender
 from backend.app.services.lead_service import (
     DatabaseOperationError,
     DuplicateLeadError,
+    find_interrupted_leads,
     get_email_attempts_for_lead,
     get_lead_by_id,
     get_leads,
@@ -30,6 +33,11 @@ def get_app_settings() -> Settings:
     return default_settings
 
 
+def get_sleep_fn() -> SleepFn:
+    """FastAPI dependency returning sleep callable (overridable in tests)."""
+    return time.sleep
+
+
 @router.post(
     "",
     response_model=LeadResponse,
@@ -42,6 +50,7 @@ def submit_lead(
     analyzer: LeadAnalyzerFn = Depends(get_lead_analyzer),
     email_sender: EmailSenderFn = Depends(get_email_sender),
     app_settings: Settings = Depends(get_app_settings),
+    sleep_fn: SleepFn = Depends(get_sleep_fn),
 ) -> LeadResponse:
     """Validate, persist, analyse with AI, and generate/deliver follow-up email."""
     try:
@@ -51,6 +60,7 @@ def submit_lead(
             analyzer=analyzer,
             email_sender=email_sender,
             app_settings=app_settings,
+            sleep_fn=sleep_fn,
         )
         return LeadResponse.model_validate(lead)
     except DuplicateLeadError as exc:
@@ -85,6 +95,32 @@ def list_leads(
             limit=limit,
             offset=offset,
         )
+    except DatabaseOperationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.message,
+        ) from exc
+
+
+@router.get(
+    "/interrupted",
+    response_model=list[LeadResponse],
+    status_code=status.HTTP_200_OK,
+    summary="Identify stale or interrupted leads for manual reconciliation (local development only)",
+)
+def list_interrupted_leads(
+    stale_after_minutes: int = Query(
+        default=10,
+        ge=1,
+        le=10080,
+        description="Minimum minutes since last update to consider a lead interrupted.",
+    ),
+    db: Session = Depends(get_db),
+) -> list[LeadResponse]:
+    """Return leads stuck in PENDING, ANALYZING, or SENDING for safe manual review."""
+    try:
+        leads = find_interrupted_leads(db, stale_after_minutes=stale_after_minutes)
+        return [LeadResponse.model_validate(lead) for lead in leads]
     except DatabaseOperationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
