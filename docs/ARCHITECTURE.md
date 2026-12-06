@@ -1,8 +1,8 @@
 # System Architecture — LeadFlow AI
 
-> **Implementation Status Notice (Updated in Phase 2):**
-> - **IMPLEMENTED (Phase 1–2):** FastAPI app & lifespan DB init (`main.py`), configuration & constants (`core/config.py`, `core/constants.py`), SQLite + SQLAlchemy session management (`core/database.py`), `Lead` ORM model (`models/lead.py`), Pydantic validation & response schemas (`schemas/lead.py`), SHA-256 duplicate detection & CRUD (`services/lead_service.py`), and `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}` (`api/leads.py`).
-> - **PROPOSED (Phases 3–6):** Gemini AI analysis, structured AI JSON validation, SMTP/draft email delivery, full workflow orchestration, AI/email error fallbacks, and React + Vite frontend.
+> **Implementation Status Notice (Updated in Phase 3):**
+> - **IMPLEMENTED (Phases 1–3):** FastAPI app & lifespan DB init (`main.py`), configuration & enums (`core/config.py`, `core/constants.py`), SQLite + SQLAlchemy session management (`core/database.py`), `Lead` ORM model (`models/lead.py`), Pydantic input & AI schemas (`schemas/lead.py`, `schemas/ai.py`), version-controlled prompt (`prompts/lead_analysis.txt`), Gemini AI service (`services/ai_service.py`), SHA-256 duplicate detection & lead CRUD (`services/lead_service.py`), and `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}` (`api/leads.py`).
+> - **PROPOSED (Phases 4–6):** Personalised email generation, SMTP/draft email delivery, full 8-stage workflow completion, retry/approval endpoints, and React + Vite frontend.
 
 ---
 
@@ -63,10 +63,10 @@ flowchart TD
 | :--- | :--- | :--- |
 | `backend/app/main.py` | **IMPLEMENTED (Phase 1–2)** | Creates the FastAPI app, runs `init_db()` via lifespan, registers routers, and exposes `GET /` and `GET /health`. |
 | `backend/app/core/` | **IMPLEMENTED (Phase 2)** | `config.py` (`.env` settings), `constants.py` (`ServiceCategory`, `ProcessingStatus`, `EmailStatus`), `database.py` (SQLAlchemy engine, `SessionLocal`, `Base`, `init_db`, `get_db`). |
-| `backend/app/schemas/` | **IMPLEMENTED (Phase 2)** | `lead.py`: `LeadCreate` input validation, `LeadResponse` (hides `duplicate_fingerprint`), `LeadListResponse`. AI `LeadAnalysis` schema is **PROPOSED (Phase 3)**. |
+| `backend/app/schemas/` | **IMPLEMENTED (Phases 2–3)** | `lead.py` (`LeadCreate`, `LeadResponse`, `LeadListResponse`) and `ai.py` (`AIAnalysis` with `extra="forbid"`). |
 | `backend/app/models/` | **IMPLEMENTED (Phase 2)** | `lead.py`: SQLAlchemy `Lead` ORM model mapping to the `leads` SQLite table. |
-| `backend/app/prompts/` | **PROPOSED (Phase 3)** | Version-controlled prompt templates and documented priority/category rubrics. |
-| `backend/app/services/` | **PARTIAL (Phase 2)** | `lead_service.py` (**IMPLEMENTED**: duplicate fingerprint, persistence, retrieval). `ai_service.py`, `email_service.py`, `workflow_service.py` (**PROPOSED**). |
+| `backend/app/prompts/` | **IMPLEMENTED (Phase 3)** | `lead_analysis.txt`: Version-controlled system prompt with priority/category rubrics and prompt-injection rules. |
+| `backend/app/services/` | **PARTIAL (Phases 2–3)** | `lead_service.py` and `ai_service.py` (**IMPLEMENTED**). `email_service.py` and `workflow_service.py` (**PROPOSED** for Phase 4). |
 | `backend/app/api/` | **IMPLEMENTED (Phase 2)** | `leads.py`: `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{lead_id}`. Retry/approval routes are **PROPOSED**. |
 | `frontend/` | **PROPOSED (Phase 6)** | React + Vite UI for submitting leads and viewing the Lead Dashboard. |
 

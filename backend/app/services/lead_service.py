@@ -1,4 +1,4 @@
-"""Service layer for lead persistence, duplicate detection, and retrieval."""
+"""Service layer for lead persistence, duplicate detection, AI status updates, and retrieval."""
 
 import hashlib
 import json
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.core.constants import EmailStatus, ProcessingStatus
 from backend.app.models.lead import Lead
+from backend.app.schemas.ai import AIAnalysis
 from backend.app.schemas.lead import LeadCreate
 
 
@@ -126,6 +127,56 @@ def create_lead(db: Session, payload: LeadCreate) -> Lead:
     except SQLAlchemyError as exc:
         db.rollback()
         raise DatabaseOperationError() from exc
+
+
+def mark_lead_analyzing(db: Session, lead: Lead) -> Lead:
+    """Transition a committed lead to ANALYZING before calling the external LLM."""
+    try:
+        lead.processing_status = ProcessingStatus.ANALYZING.value
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but updating status to ANALYZING failed."
+        ) from exc
+
+
+def save_lead_analysis(db: Session, lead: Lead, analysis: AIAnalysis) -> Lead:
+    """Persist validated AI analysis fields and mark the lead as ANALYZED."""
+    try:
+        lead.requested_service = analysis.requested_service.value
+        lead.lead_category = analysis.lead_category.value
+        lead.priority = analysis.priority.value
+        lead.priority_reason = analysis.priority_reason
+        lead.primary_requirements = analysis.primary_requirements
+        lead.summary = analysis.summary
+        lead.processing_status = ProcessingStatus.ANALYZED.value
+        lead.processing_error = None
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but persisting AI analysis failed. Please review or retry."
+        ) from exc
+
+
+def mark_lead_manual_review(db: Session, lead: Lead, error_message: str) -> Lead:
+    """Flag a committed lead for MANUAL_REVIEW without storing unvalidated AI fields."""
+    try:
+        lead.processing_status = ProcessingStatus.MANUAL_REVIEW.value
+        lead.processing_error = error_message
+        db.commit()
+        db.refresh(lead)
+        return lead
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise DatabaseOperationError(
+            f"Lead {lead.id} was saved, but recording the AI fallback status failed."
+        ) from exc
 
 
 def get_leads(db: Session, limit: int = 20, offset: int = 0) -> tuple[list[Lead], int]:

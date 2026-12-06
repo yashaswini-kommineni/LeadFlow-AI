@@ -2,56 +2,42 @@
 
 **AI-Powered Business Lead Management & Automated Follow-up System**
 
-> **Current Project Stage:** Phase 2 — Lead Capture, Validation, SQLite Database Integration & Duplicate Protection.
-> Implemented: `GET /`, `GET /health`, `POST /api/leads`, `GET /api/leads`, `GET /api/leads/{id}`, Pydantic validation, SQLite/SQLAlchemy persistence, and SHA-256 duplicate protection.
-> Planned (not yet implemented): Gemini AI analysis (Phase 3), SMTP/draft email delivery (Phase 4), full Module 6 AI/email failure fallbacks (Phase 5), and React + Vite frontend (Phase 6).
+> **Current Project Stage:** Phase 3 — Gemini AI Analysis, Prompt Engineering, Structured Output Validation & AI Failure Fallbacks.
+> Implemented: `GET /`, `GET /health`, `POST /api/leads` (with Gemini AI analysis & `MANUAL_REVIEW` fallback), `GET /api/leads`, `GET /api/leads/{id}`, Pydantic input/AI validation, SQLite/SQLAlchemy persistence, and SHA-256 duplicate protection.
+> Planned (not yet implemented): Automated email generation & SMTP/draft delivery (Phase 4), full email/retry workflows (Phase 5–6), and React + Vite frontend (Phase 6).
 
 ---
 
 ## Project Overview
 
 LeadFlow AI automates the handling of incoming business enquiries for a technology services company:
-1. **Captures and validates** customer enquiries via FastAPI + Pydantic *(Implemented in Phase 2)*.
-2. **Detects duplicate submissions** using a deterministic SHA-256 fingerprint + database unique constraint *(Implemented in Phase 2)*.
-3. **Persists** leads in SQLite via SQLAlchemy with `PENDING` processing and email statuses *(Implemented in Phase 2)*.
-4. **Analyses enquiries** using the Google Gemini API (`google-genai` SDK) to extract structured JSON *(Planned — Phase 3)*.
-5. **Generates and delivers (or drafts)** personalised follow-up emails via Python SMTP *(Planned — Phase 4)*.
+1. **Captures and validates** customer enquiries via FastAPI + Pydantic *(Implemented — Phase 2)*.
+2. **Detects duplicate submissions** using a deterministic SHA-256 fingerprint + database unique constraint *(Implemented — Phase 2)*.
+3. **Persists** leads in SQLite via SQLAlchemy before external calls *(Implemented — Phase 2)*.
+4. **Analyses enquiries** using the **Google Gemini API** (`google-genai` SDK, `gemini-3.5-flash-lite`) with version-controlled prompts and strict Pydantic JSON validation *(Implemented — Phase 3)*.
+5. **Generates and delivers (or drafts)** personalised follow-up emails via Python SMTP *(Planned — Phase 4; `email_status` remains `PENDING`)*.
 
 ---
 
-## Supported Service Categories
+## AI Configuration & Prompting (Phase 3)
 
-Centralized in `backend/app/core/constants.py` (`ServiceCategory` enum):
-- `Web Development`
-- `Mobile Application Development`
-- `Software Integration`
-- `Data and AI Solutions`
-- `IT Consulting`
-- `Other`
+- **SDK:** Official `google-genai` (`3.7.0`) — no deprecated `google-generativeai`.
+- **Model:** `gemini-3.5-flash-lite` (verified available and supporting structured JSON outputs).
+- **Prompt Template:** Stored in [backend/app/prompts/lead_analysis.txt](backend/app/prompts/lead_analysis.txt) and sent via `system_instruction`. Customer fields (`company_name`, `service_required`, `enquiry_description`—no email or name) are sent separately as untrusted data.
+- **Classification Policy:** Documented in [docs/AI_CLASSIFICATION_POLICY.md](docs/AI_CLASSIFICATION_POLICY.md).
+- **AI Failure Fallback:** If Gemini times out, rate-limits, returns invalid JSON, or fails validation, the original lead is preserved, unvalidated AI fields stay `null`, `processing_error` records a sanitized message, and `processing_status` is set to `MANUAL_REVIEW`.
 
 ---
 
-## Input Validation Rules
+## Supported Service Categories & Lead Categories
 
-Enforced by `LeadCreate` (`backend/app/schemas/lead.py`) before any database write:
-- `customer_name`: required, non-empty/non-whitespace-only (trimmed), max 100 characters.
-- `email`: required, valid email format (`EmailStr` via `email-validator`), max 254 characters.
-- `company_name`: required, non-empty/non-whitespace-only (trimmed), max 150 characters.
-- `service_required`: required, must match one of the 6 `ServiceCategory` values.
-- `enquiry_description`: required, non-empty/non-whitespace-only, max 5000 characters. **Preserved exactly as submitted** in the database.
+- **Service Categories (`ServiceCategory`):** `Web Development`, `Mobile Application Development`, `Software Integration`, `Data and AI Solutions`, `IT Consulting`, `Other`.
+- **Lead Categories (`LeadCategory`):** `New Project`, `Existing Project Enhancement`, `Support and Maintenance`, `Consultation`, `General Enquiry`, `Spam or Irrelevant`.
+- **Priorities (`LeadPriority`):** `High`, `Medium`, `Low`.
 
 ---
 
-## Duplicate Detection Strategy
-
-- **Rule:** A submission is a duplicate if it has the same normalized `email`, `customer_name`, `company_name`, `service_required`, and `enquiry_description`.
-- **Fingerprint:** Whitespace is collapsed and text is lowercased for fingerprint generation only, serialized deterministically as a JSON array, and hashed with **SHA-256** (`duplicate_fingerprint`).
-- **Database Enforcement:** `duplicate_fingerprint` has a `UNIQUE` index/constraint in SQLite, preventing duplicates even under concurrent requests.
-- **Limitation:** Rewording the enquiry text produces a different fingerprint (intentional, so different enquiries from the same customer are accepted). Semantic/near-duplicate detection is outside Phase 2 scope.
-
----
-
-## API Endpoints (Phase 2)
+## API Endpoints (Phase 3)
 
 > **Security Notice:** `GET /api/leads` and `GET /api/leads/{id}` are for **local development and testing only**. Do not expose them publicly without authentication and access controls.
 
@@ -59,16 +45,13 @@ Enforced by `LeadCreate` (`backend/app/schemas/lead.py`) before any database wri
 | :--- | :--- | :--- | :--- |
 | `GET` | `/` | `200` | Basic running status (`{"message": "LeadFlow AI is running"}`) |
 | `GET` | `/health` | `200` | Health check (`{"status": "healthy"}`) |
-| `POST` | `/api/leads` | `201`, `409`, `422`, `503` | Validate and store a new lead |
+| `POST` | `/api/leads` | `201`, `409`, `422`, `503` | Validate, persist, and run Gemini AI analysis (`ANALYZED` or `MANUAL_REVIEW`) |
 | `GET` | `/api/leads` | `200`, `503` | Paginated list of stored leads (`limit`, `offset`) |
 | `GET` | `/api/leads/{id}` | `200`, `404`, `503` | Retrieve a single lead by ID |
 
-### Database Failure Behaviour
-If SQLite fails during insertion or query, the transaction is rolled back (`db.rollback()`) and the API returns **HTTP `503 Service Unavailable`** informing the caller that the submission was not saved and can be retried. False success is never reported.
-
 ---
 
-## Quick Start (Phase 2)
+## Quick Start (Phase 3)
 
 ```powershell
 # 1. Activate virtual environment
@@ -77,10 +60,13 @@ If SQLite fails during insertion or query, the transaction is rolled back (`db.r
 # 2. Install dependencies
 python -m pip install -r requirements.txt
 
-# 3. Run automated tests (uses isolated temporary SQLite DB)
+# 3. Configure local .env (copy from .env.example and add your GEMINI_API_KEY)
+Copy-Item .env.example .env
+
+# 4. Run automated tests (52 isolated tests, mocked AI)
 .\.venv\Scripts\python.exe -m pytest -v
 
-# 4. Start the FastAPI server (port 8010 if 8000 is occupied)
+# 5. Start the FastAPI server (port 8010 if 8000 is occupied)
 .\.venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload --port 8010
 ```
 Open Swagger UI at `http://127.0.0.1:8010/docs`.
@@ -92,6 +78,9 @@ Open Swagger UI at `http://127.0.0.1:8010/docs`.
 - [Assignment Requirements](docs/ASSIGNMENT_REQUIREMENTS.md)
 - [Requirements Traceability Matrix](docs/REQUIREMENTS_TRACKER.md)
 - [System Architecture](docs/ARCHITECTURE.md)
+- [AI Classification Policy](docs/AI_CLASSIFICATION_POLICY.md)
+- [AI Test Evidence (10 Live Gemini Enquiries)](docs/AI_TEST_EVIDENCE.md)
 - [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md)
 - [Phase 1 Report](docs/PHASE_1_REPORT.md)
 - [Phase 2 Report](docs/PHASE_2_REPORT.md)
+- [Phase 3 Report](docs/PHASE_3_REPORT.md)

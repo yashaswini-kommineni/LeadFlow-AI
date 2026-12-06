@@ -1,16 +1,20 @@
-"""FastAPI routes for lead submission and local-development lead retrieval."""
+"""FastAPI routes for lead submission, AI analysis orchestration, and lead retrieval."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from backend.app.core.database import get_db
 from backend.app.schemas.lead import LeadCreate, LeadListResponse, LeadResponse
+from backend.app.services.ai_service import AIAnalysisError, LeadAnalyzerFn, get_lead_analyzer
 from backend.app.services.lead_service import (
     DatabaseOperationError,
     DuplicateLeadError,
     create_lead,
     get_lead_by_id,
     get_leads,
+    mark_lead_analyzing,
+    mark_lead_manual_review,
+    save_lead_analysis,
 )
 
 router = APIRouter(prefix="/api/leads", tags=["Leads"])
@@ -20,22 +24,60 @@ router = APIRouter(prefix="/api/leads", tags=["Leads"])
     "",
     response_model=LeadResponse,
     status_code=status.HTTP_201_CREATED,
-    summary="Submit a new business lead",
+    summary="Submit a new business lead and run AI analysis",
 )
-def submit_lead(payload: LeadCreate, db: Session = Depends(get_db)) -> LeadResponse:
-    """Validate and store a new incoming lead.
+def submit_lead(
+    payload: LeadCreate,
+    db: Session = Depends(get_db),
+    analyzer: LeadAnalyzerFn = Depends(get_lead_analyzer),
+) -> LeadResponse:
+    """Validate, persist, and analyse a new incoming lead.
 
-    Phase 2 persists the original lead with PENDING processing and email statuses.
-    AI analysis (Phase 3) and email delivery (Phase 4) are not executed yet.
+    Commits the valid original lead first (PENDING -> ANALYZING), calls Gemini
+    outside an open write transaction, and persists validated AI fields (ANALYZED)
+    or falls back to MANUAL_REVIEW if AI analysis fails. Email delivery remains
+    PENDING until Phase 4.
     """
     try:
         lead = create_lead(db, payload)
-        return LeadResponse.model_validate(lead)
     except DuplicateLeadError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=exc.message,
         ) from exc
+    except DatabaseOperationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.message,
+        ) from exc
+
+    try:
+        lead = mark_lead_analyzing(db, lead)
+    except DatabaseOperationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=exc.message,
+        ) from exc
+
+    try:
+        analysis = analyzer(
+            lead.company_name,
+            lead.service_required,
+            lead.enquiry_description,
+        )
+    except AIAnalysisError as exc:
+        try:
+            lead = mark_lead_manual_review(db, lead, exc.user_message)
+            return LeadResponse.model_validate(lead)
+        except DatabaseOperationError as db_exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=db_exc.message,
+            ) from db_exc
+
+    try:
+        lead = save_lead_analysis(db, lead, analysis)
+        return LeadResponse.model_validate(lead)
     except DatabaseOperationError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
