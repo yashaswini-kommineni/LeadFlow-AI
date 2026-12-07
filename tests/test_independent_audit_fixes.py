@@ -248,7 +248,8 @@ def test_env_example_does_not_contain_unused_duplicate_window_hours() -> None:
 def test_check_secrets_falls_back_when_git_unavailable(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env.example").write_text("GEMINI_API_KEY=your_key_here\n", encoding="utf-8")
-    (tmp_path / "leaked.py").write_text('TOKEN = "AIzaSyD123456789012345678901234567890"\n', encoding="utf-8")
+    dummy_key = "AIza" + "SyD123456789012345678901234567890"
+    (tmp_path / "leaked.py").write_text(f'TOKEN = "{dummy_key}"\n', encoding="utf-8")
 
     with patch(
         "scripts.check_secrets.subprocess.check_output",
